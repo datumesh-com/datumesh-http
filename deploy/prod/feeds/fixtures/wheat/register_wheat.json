@@ -1,0 +1,46 @@
+[
+  {
+    "source_domain": "nass.usda.gov/wheat_price_received",
+    "licence_url": "https://www.nass.usda.gov/data-and-statistics/citation-request",
+    "retrieved": "2026-11-21T04:33:03.514065Z",
+    "sha256": "1802de3d485e238a0b9e9b4b9585acf68740e5ae5a17c32952e075749939abe9",
+    "verdict": "RELAY",
+    "spdx_or_url": "public:https://www.nass.usda.gov/data-and-statistics/citation-request",
+    "attribution": "Source: USDA National Agricultural Statistics Service (NASS), Agricultural Prices. This product is not endorsed or certified by NASS.",
+    "conditions": [
+      "Give USDA-NASS appropriate acknowledgment (requested, not required)",
+      "Relay the values unmodified; do not claim NASS as the source of anything changed",
+      "State that the product is not endorsed or certified by NASS (the notice the NASS API terms ask for, applied here by analogy)",
+      "The page says most of the site is public domain, not all of it: only NASS's own survey estimates are relayed"
+    ]
+  },
+  {
+    "source_domain": "nass.usda.gov/wheat_condition",
+    "licence_url": "https://www.nass.usda.gov/data-and-statistics/citation-request",
+    "retrieved": "2026-11-21T04:33:03.514065Z",
+    "sha256": "1802de3d485e238a0b9e9b4b9585acf68740e5ae5a17c32952e075749939abe9",
+    "verdict": "RELAY",
+    "spdx_or_url": "public:https://www.nass.usda.gov/data-and-statistics/citation-request",
+    "attribution": "Source: USDA National Agricultural Statistics Service (NASS), Crop Progress. This product is not endorsed or certified by NASS.",
+    "conditions": [
+      "Give USDA-NASS appropriate acknowledgment (requested, not required)",
+      "Relay the values unmodified; do not claim NASS as the source of anything changed",
+      "State that the product is not endorsed or certified by NASS (the notice the NASS API terms ask for, applied here by analogy)",
+      "The page says most of the site is public domain, not all of it: only NASS's own survey estimates are relayed"
+    ]
+  },
+  {
+    "source_domain": "eia.gov/diesel_retail_price",
+    "licence_url": "https://www.eia.gov/about/copyrights_reuse.php",
+    "retrieved": "2026-11-21T04:33:04.912547Z",
+    "sha256": "790f1c005668cfbc26313933898ba8074382c029ada32487da08905a7a6a42ab",
+    "verdict": "RELAY",
+    "spdx_or_url": "public:https://www.eia.gov/about/copyrights_reuse.php",
+    "attribution": "Source: U.S. Energy Information Administration, Gasoline and Diesel Fuel Update",
+    "conditions": [
+      "Use an acknowledgment of EIA as the source (EIA suggests one with the publication date)",
+      "Do not use the EIA logo (a registered trademark) or imply endorsement",
+      "Third-party material on EIA pages may be copyrighted: the weekly diesel price is EIA's own survey (EIA-888), not licensed input"
+    ]
+  }
+]

@@ -1,0 +1,68 @@
+
+Crop Progress
+
+ISSN: 1948-3007
+
+Released July 20, 2026, by the National Agricultural Statistics Service 
+(NASS), Agricultural Statistics Board, United States Department of 
+Agriculture (USDA).
+
+Spring Wheat Headed - Selected States
+[These 6 States planted 100% of the 2025 spring wheat acreage]
+-----------------------------------------------------------------
+                 :            Week ending            :           
+                 :-----------------------------------:           
+      State      : July 19,  : July 12,  : July 19,  : 2021-2025 
+                 :   2025    :   2026    :   2026    :  Average  
+-----------------------------------------------------------------
+                 :                    percent                    
+                 :                                               
+Idaho ...........:     98          95          96         95     
+Minnesota .......:     97          78          95         93     
+Montana .........:     65          41          59         79     
+North Dakota ....:     90          78          92         83     
+South Dakota ....:    100          97         100         96     
+Washington ......:    100         100         100         98     
+                 :                                               
+6 States ........:     86          72          86         85     
+-----------------------------------------------------------------
+
+Spring Wheat Condition - Selected States: Week Ending July 19, 2026
+[These 6 States planted 100% of the 2025 spring wheat acreage]
+-----------------------------------------------------------------------------
+      State      : Very poor :   Poor    :   Fair    :   Good    : Excellent 
+-----------------------------------------------------------------------------
+                 :                          percent                          
+                 :                                                           
+Idaho ...........:     3          10          29          52           6     
+Minnesota .......:     -           1          10          80           9     
+Montana .........:     1          20          54          24           1     
+North Dakota ....:     1          10          31          52           6     
+South Dakota ....:     2           8          48          40           2     
+Washington ......:     2           9          25          60           4     
+                 :                                                           
+6 States ........:     1          11          35          48           5     
+                 :                                                           
+Previous week ...:     1           9          32          54           4     
+Previous year ...:     3          13          32          47           5     
+-----------------------------------------------------------------------------
+-  Represents zero.                                                          
+
+Barley Headed - Selected States
+[These 5 States planted 81% of the 2025 barley acreage]
+-----------------------------------------------------------------
+                 :            Week ending            :           
+                 :-----------------------------------:           
+      State      : July 19,  : July 12,  : July 19,  : 2021-2025 
+                 :   2025    :   2026    :   2026    :  Average  
+-----------------------------------------------------------------
+                 :                    percent                    
+                 :                                               
+Idaho ...........:     98         95           96         93     
+Minnesota .......:     88         72           84         89     
+Montana .........:     50         65           81         73     
+North Dakota ....:     89         86           96         85     
+Washington ......:    100         99          100         98     
+                 :                                               
+5 States ........:     75         79           89         83     
+-----------------------------------------------------------------
