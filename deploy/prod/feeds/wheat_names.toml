@@ -1,0 +1,147 @@
+# The wheat demo feeds (WHEAT-FEEDS.md): NASS wheat price received, NASS wheat condition, EIA diesel retail price.
+# Rehearsal hosts only, the SEC precedent (sec_names.toml): common.wheat_names(host) reads this file, common.names(host)
+# never does, and datumesh.com is refused by common.NotForProduction before any file is read. Shared names are in
+# names.toml as before; the production register does not list these datasets.
+#
+# Each section is one relay script's module name. `date_arg` names the valid-time argument; `keys` the key arguments
+# (valid false strings). `register_*` are the facts of the licence check for the register's six cells: the terms
+# page's SHA-256 and fetch instant (fixtures/wheat/register_wheat.json at the time of the check) and the verbatim
+# quotes (fixtures/wheat/LICENCES.md). `licence` is the spec-0.6.2 form; `licence_fallback` for meshes before 0.6.2.
+
+[hosts."mesh-test.datumesh.com"]
+status = "rehearsal"
+
+[hosts."scratch.invalid"]
+status = "rehearsal"
+
+# The state names of the NASS reports and of Quick Stats (code -> name). "US" is the national row.
+[nass_states]
+US = "United States"
+AL = "Alabama"
+AK = "Alaska"
+AZ = "Arizona"
+AR = "Arkansas"
+CA = "California"
+CO = "Colorado"
+CT = "Connecticut"
+DE = "Delaware"
+FL = "Florida"
+GA = "Georgia"
+HI = "Hawaii"
+ID = "Idaho"
+IL = "Illinois"
+IN = "Indiana"
+IA = "Iowa"
+KS = "Kansas"
+KY = "Kentucky"
+LA = "Louisiana"
+ME = "Maine"
+MD = "Maryland"
+MA = "Massachusetts"
+MI = "Michigan"
+MN = "Minnesota"
+MS = "Mississippi"
+MO = "Missouri"
+MT = "Montana"
+NE = "Nebraska"
+NV = "Nevada"
+NH = "New Hampshire"
+NJ = "New Jersey"
+NM = "New Mexico"
+NY = "New York"
+NC = "North Carolina"
+ND = "North Dakota"
+OH = "Ohio"
+OK = "Oklahoma"
+OR = "Oregon"
+PA = "Pennsylvania"
+RI = "Rhode Island"
+SC = "South Carolina"
+SD = "South Dakota"
+TN = "Tennessee"
+TX = "Texas"
+UT = "Utah"
+VT = "Vermont"
+VA = "Virginia"
+WA = "Washington"
+WV = "West Virginia"
+WI = "Wisconsin"
+WY = "Wyoming"
+
+[nass_price]
+namespace = "{host}/relay/nass.usda.gov"
+function = "wheat_price_received"
+date_arg = "month"
+keys = ["state", "wheat_class"]
+unit = "USD"
+source_name = "nass.usda.gov"
+licence = "public:https://www.nass.usda.gov/data-and-statistics/citation-request"
+licence_fallback = "https://www.nass.usda.gov/data-and-statistics/citation-request"
+takeover = "https://{host}/takeover/nass.usda.gov"
+listing_url = "https://esmis.nal.usda.gov/publication/agricultural-prices"
+release_pattern = 'href="(/sites/default/release-files/\d+/agpr\d{4}\.txt)"'
+# from_year = the year of now minus 2
+second_url = "https://quickstats.nass.usda.gov/results?commodity_desc=WHEAT&statisticcat_desc=PRICE%20RECEIVED&freq_desc=MONTHLY&year__GE={from_year}"
+second_csv_url = "https://quickstats.nass.usda.gov/data/spreadsheet/{uuid}.csv"
+history_from_year = 2010
+register_source = "nass.usda.gov"
+register_code = "wheat_price_received"
+register_name = "USDA NASS wheat price received (monthly, US dollars per bushel)"
+register_sha256 = "1802de3d485e238a0b9e9b4b9585acf68740e5ae5a17c32952e075749939abe9"
+register_retrieved = "2026-11-21T04:33:03.514065Z"
+register_quotes = [
+  "Most of the information available from this site is within the public domain.",
+  "Public domain information on the National Agricultural Statistics Service (NASS) Web pages may be freely downloaded and reproduced.",
+  "However, it is requested that in any subsequent use of this work, USDA-NASS be given appropriate acknowledgment."
+]
+
+[nass_condition]
+namespace = "{host}/relay/nass.usda.gov"
+function = "wheat_condition"
+date_arg = "week_ending"
+keys = ["state", "wheat_class", "condition"]
+unit = "percent"
+source_name = "nass.usda.gov"
+licence = "public:https://www.nass.usda.gov/data-and-statistics/citation-request"
+licence_fallback = "https://www.nass.usda.gov/data-and-statistics/citation-request"
+takeover = "https://{host}/takeover/nass.usda.gov"
+listing_url = "https://esmis.nal.usda.gov/publication/crop-progress"
+release_pattern = 'href="(/sites/default/release-files/\d+/prog\d{4}\.txt)"'
+# from_year = the year of now
+second_url = "https://quickstats.nass.usda.gov/results?commodity_desc=WHEAT&statisticcat_desc=CONDITION&year__GE={from_year}"
+second_csv_url = "https://quickstats.nass.usda.gov/data/spreadsheet/{uuid}.csv"
+history_from_year = 2021
+register_source = "nass.usda.gov"
+register_code = "wheat_condition"
+register_name = "USDA NASS winter and spring wheat condition (weekly, percent of acreage)"
+register_sha256 = "1802de3d485e238a0b9e9b4b9585acf68740e5ae5a17c32952e075749939abe9"
+register_retrieved = "2026-11-21T04:33:03.514065Z"
+register_quotes = [
+  "Most of the information available from this site is within the public domain.",
+  "Public domain information on the National Agricultural Statistics Service (NASS) Web pages may be freely downloaded and reproduced.",
+  "However, it is requested that in any subsequent use of this work, USDA-NASS be given appropriate acknowledgment."
+]
+
+[eia_diesel]
+namespace = "{host}/relay/eia.gov"
+function = "us_diesel_retail_price"
+date_arg = "date"
+keys = []
+unit = "USD"
+source_name = "eia.gov"
+licence = "public:https://www.eia.gov/about/copyrights_reuse.php"
+licence_fallback = "https://www.eia.gov/about/copyrights_reuse.php"
+takeover = "https://{host}/takeover/eia.gov"
+url = "https://www.eia.gov/dnav/pet/hist/LeafHandler.ashx?n=pet&s=emd_epd2d_pte_nus_dpg&f=w"
+second_url = "https://www.eia.gov/petroleum/gasdiesel/includes/dieselfuel_recent_prices_and_SEs.xlsx"
+register_source = "eia.gov"
+register_code = "diesel_retail_price"
+register_name = "EIA US on-highway diesel retail price (weekly, US dollars per gallon)"
+register_sha256 = "790f1c005668cfbc26313933898ba8074382c029ada32487da08905a7a6a42ab"
+register_retrieved = "2026-11-21T04:33:04.912547Z"
+register_quotes = [
+  "U.S. government publications are in the public domain and are not subject to copyright protection.",
+  "You may use and/or distribute any of our data, files, databases, reports, graphs, charts, and other information products that are on our website or that you receive through our email distribution service.",
+  "However, if you use or reproduce any of our information products, you should use an acknowledgment, which includes the publication date, such as:",
+  "Transmission or reproduction of protected items beyond that allowed by fair use as defined in the copyright laws requires the written permission of the copyright owners."
+]

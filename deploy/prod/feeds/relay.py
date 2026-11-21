@@ -7,12 +7,18 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import common
+import register
 from common import ISO_DATE as _ISO
 from common import ConformanceError, decimal_text, load_state, save_state, sha256_hex, write_jsonl
 
 
 def fq_of(sec: dict) -> str:
     return f"{sec['namespace']}/{sec['function']}"
+
+
+def date_arg_of(sec: dict) -> str:
+    """The name of the valid-time argument of a section (`date_arg`, default "date"). Rows keep the key "date"."""
+    return sec.get("date_arg", "date")
 
 
 def call_text(fq: str, argnames, values: dict) -> str:
@@ -31,19 +37,20 @@ def tail(sec: dict) -> str:
     return f"; relayed by datumesh.com from {sec['source_name']} (takeover: {sec['takeover']})"
 
 
-def function_line(fq, keycols, unit):
+def function_line(fq, keycols, unit, date_arg="date"):
     args = {k: {"type": "string", "valid": False} for k in keycols}
-    args["date"] = {"type": "date", "valid": True}
-    return {"function": fq, "signature": {"args": args, "order": keycols + ["date"],
+    args[date_arg] = {"type": "date", "valid": True}
+    return {"function": fq, "signature": {"args": args, "order": keycols + [date_arg],
                                           "returns": {"type": "number", "unit": unit}}}
 
 
 def catalog_line(sec, fq, keycols, rows, text):
-    argnames = keycols + ["date"]
+    da = date_arg_of(sec)
+    argnames = keycols + [da]
     ordered = sorted(rows, key=lambda r: (r["date"],) + tuple(r[k] for k in keycols))
     examples = []
     for r in ordered[-2:][::-1]:
-        vals = {a: r[a] for a in argnames}
+        vals = {a: r[a] for a in keycols} | {da: r["date"]}
         examples.append({"call": call_text(fq, argnames, vals),
                          "expected": {"type": "number", "value": decimal_text(r["value"])}})
     return {"catalog": fq, "kind": "function", "label": text["label"],
@@ -53,7 +60,7 @@ def catalog_line(sec, fq, keycols, rows, text):
 
 def cell_line(sec, fq, keycols, r, source, text):
     args = {k: {"type": "string", "value": r[k]} for k in keycols}
-    args["date"] = {"type": "date", "value": r["date"]}
+    args[date_arg_of(sec)] = {"type": "date", "value": r["date"]}
     value = decimal_text(r["value"])
     return {
         "cell": {"fn": fq, "args": args},
@@ -93,7 +100,7 @@ def conformance(key, rows, second_rows, names, keycols, *, cap=None, after=None)
     when given); a disagreement as numbers among them is refused. In the order of `rows`."""
     sec = names[key]
     fq = fq_of(sec)
-    argnames = keycols + ["date"]
+    argnames = keycols + [date_arg_of(sec)]
     second = {_key(r, keycols): r["value"] for r in second_rows}
     tests = []
     for r, k, _ in _pairs(rows, second_rows, keycols, cap, after):
@@ -196,7 +203,7 @@ def emit(key, rows, state, names, source, *, keycols, per_key, text, second_rows
     lines = []
     if new:
         if first:
-            lines.append(function_line(fq, keycols, sec["unit"]))
+            lines.append(function_line(fq, keycols, sec["unit"], date_arg_of(sec)))
             lines.append(catalog_line(sec, fq, keycols, rows, text))
         src = {"url": source["url"], "retrieved": source["retrieved"], "sha256": source["sha256"]}
         lines += [cell_line(sec, fq, keycols, r, src, text) for r in new]
@@ -265,3 +272,41 @@ def run_series(key, names, *, fetch, now, state_dir, out_dir, inputs, second, em
 
 def host_of_url(url: str) -> str:
     return urlparse(url).hostname or ""
+
+
+# ---- the wheat feeds' register cells and blobs (see WHEAT-FEEDS.md 2.6) --------------------------------------------
+
+def register_lines(names, key, state, blobs):
+    """-> (lines, state): the six register cells of the dataset of section `key` (register.py's methods and texts),
+    unless the state's register has this dataset's terms hash already. `blobs` gets the licence text, by its hash.
+    The facts (name, terms hash, fetch instant, verbatim quotes) are in wheat_names.toml, not in fixtures."""
+    sec = names[key]
+    dk = f"{sec['register_source']}|{sec['register_code']}"
+    done = dict(state.get("register", {}).get("done", {}))
+    if done.get(dk) == sec["register_sha256"]:
+        return [], state
+    reg = names["register"]
+    cls = f"{reg['namespace']}/{reg['class']}"
+    d = {"source": sec["register_source"], "code": sec["register_code"], "name": sec["register_name"],
+         "status": "relayed"}
+    e = {"retrieved": sec["register_retrieved"], "licence_url": sec["licence_fallback"], "sha256": sec["register_sha256"]}
+    lines = register._cell_lines(reg, cls, d, e, {"quotes": list(sec["register_quotes"])}, blobs)
+    done[dk] = sec["register_sha256"]
+    st = dict(state)
+    st["register"] = {"done": dict(sorted(done.items()))}
+    return lines, st
+
+
+def publisher(out_dir, blobs, publish=None):
+    """The `publish` for run_series: the register's blobs are written beside the lines file (content-addressed, once),
+    then the file is published (when there is a publish). Blobs are written only after every check has passed."""
+    def go(path):
+        if blobs:
+            target = Path(out_dir) / "blobs"
+            target.mkdir(exist_ok=True)
+            for rel, data in blobs.items():
+                if not (Path(out_dir) / rel).exists():
+                    (Path(out_dir) / rel).write_bytes(data)
+        if publish is not None:
+            publish(path)
+    return go

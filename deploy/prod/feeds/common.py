@@ -160,6 +160,49 @@ def names(host) -> dict:
     return _NAMES[host]
 
 
+PRODUCTION = "datumesh.com"
+
+
+class NotForProduction(ValueError):
+    """The wheat feeds run on the rehearsal host only (wheat_names.toml). Raised before any file is read."""
+
+
+_WHEAT = None
+_WNAMES = {}
+
+
+def _wheat_table() -> dict:
+    global _WHEAT
+    if _WHEAT is None:
+        with open(FEEDS / "wheat_names.toml", "rb") as f:
+            _WHEAT = tomllib.load(f)
+    return _WHEAT
+
+
+def nass_states() -> dict:
+    """USPS code -> name for the 50 states, and "US" -> "United States" (wheat_names.toml [nass_states]). Host-free."""
+    return dict(_wheat_table()["nass_states"])
+
+
+def wheat_names(host) -> dict:
+    """names(host) plus the wheat sections of wheat_names.toml, for a host of that file's [hosts] table. `datumesh.com`
+    raises NotForProduction before any file is read; any other host not in the wheat table raises UnknownHost. The
+    shared names.toml sections are read as they are (names(host) itself gains nothing)."""
+    if host == PRODUCTION:
+        raise NotForProduction(f"host {host!r} is production: the wheat feeds are for the rehearsal host only "
+                               f"(wheat_names.toml); they do not run against {PRODUCTION} yet")
+    table = _wheat_table()
+    hosts = table["hosts"]
+    if not isinstance(host, str) or host not in hosts:
+        raise UnknownHost(f"host {host!r} is not a wheat rehearsal host ({sorted(hosts)})")
+    if host not in _WNAMES:
+        out = _with_host({k: v for k, v in _table().items() if k != "hosts"}, host)
+        out.update(_with_host({k: v for k, v in table.items() if k != "hosts"}, host))
+        out["meta"] = {"host": host, "status": hosts[host]["status"], "takeover_base": f"https://{host}/takeover"}
+        _WNAMES[host] = out
+    return _WNAMES[host]
+
+
 def licences() -> list:
     """The licence facts of the register's entries (licences.toml): page, verbatim quotes, and a reason when the
     source is not relayed. Host-independent."""
@@ -262,9 +305,17 @@ def _host_arg(value: str) -> str:
     return value
 
 
-def base_parser(modes=()) -> argparse.ArgumentParser:
+def wheat_host_arg(value: str) -> str:
+    try:
+        wheat_names(value)
+    except (UnknownHost, NotForProduction) as e:
+        raise argparse.ArgumentTypeError(str(e)) from e
+    return value
+
+
+def base_parser(modes=(), host_check=None) -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Fetch one source, check its shape, write a publish-stored file.")
-    p.add_argument("--host", required=True, type=_host_arg,
+    p.add_argument("--host", required=True, type=host_check or _host_arg,
                    help="the mesh host the names are spelled for: a host of the names table, spelled exactly (no default)")
     p.add_argument("--state-dir", required=True)
     p.add_argument("--out-dir", required=True)
