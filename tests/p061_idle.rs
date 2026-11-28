@@ -228,8 +228,10 @@ async fn catalogue_refresh_sees_a_change_that_was_in_flight_at_a_tick() {
     assert!(until_catalog_builds(&w, 1, 60).await >= 1, "the first catalogue build");
     tokio::time::sleep(Duration::from_secs(2)).await;
     let name = relay_name("src0.org", "f000");
+    // a facet change (the pages' generation covers facets; a function's description is not on the pages)
     let held = w.fx.probe().hold_open(&format!(
-        "UPDATE catalog_entries SET description = 'Changed in a held transaction.' WHERE name = '{name}';"
+        "UPDATE catalog_entries SET facets = '{{\"domain\":[\"dom0\"],\"frequency\":[\"daily\"],\"measure\":[\"rate\"],\
+         \"region\":[\"europe\"],\"thing\":[\"thing000\"]}}' WHERE name = '{name}';"
     ));
     tokio::time::sleep(Duration::from_secs(4)).await; // several ticks with the writer in flight
     let at_commit = catalog_builds(&w).await;
