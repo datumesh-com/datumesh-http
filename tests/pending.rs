@@ -33,13 +33,14 @@ async fn ten_second_evaluation() {
     assert!(env.get("estimate_seconds").is_some());
     assert_eq!(r.header("cache-control").as_deref(), Some("no-store"));
 
-    // A second request for the same cell meanwhile: pending too, another job, within 1 s.
+    // A second request for the same cell meanwhile: pending too, within 1 s, and since http 0.6.1 the same job
+    // (CONTRACT-patch-0.6.1 4a: the same request, no asof, while the job runs).
     let t1 = Instant::now();
     let r2 = a.get(&format!("/cell/{A}/slow?tag=ten")).await;
     assert_eq!(r2.status, 202);
     assert!(t1.elapsed() < Duration::from_millis(1200));
     let job2 = r2.json().get("job").and_then(Value::as_str).unwrap().to_string();
-    assert_ne!(job, job2);
+    assert_eq!(job, job2);
 
     let mut polls = 0;
     let done = loop {
