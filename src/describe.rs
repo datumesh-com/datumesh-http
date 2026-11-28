@@ -123,9 +123,10 @@ impl Inner {
     /// up by a build.
     pub(crate) fn refresh_index(&self) {
         // The store's change marker is read first (CONTRACT-patch-0.6.1 item 6): with the writes unchanged since the last
-        // build, the index is not built again (only classes not yet indexed are added, as before).
-        let marker = crate::marks::read(&*self.store);
-        let unchanged = !crate::marks::moved(&self.marks.index, marker, crate::marks::Follow::Writes);
+        // build (and no writer in flight to come back to), the index is not built again; only classes not yet indexed
+        // are added, as before.
+        let rec = crate::marks::tick(&self.marks.index, &*self.store, crate::marks::Follow::Writes);
+        let unchanged = rec.is_none();
         let (mut classes, missing) = {
             let ix = self.known.lock().unwrap_or_else(|p| p.into_inner());
             match ix.built.as_ref() {
@@ -147,7 +148,9 @@ impl Inner {
                 let mut ix = self.known.lock().unwrap_or_else(|p| p.into_inner());
                 ix.classes.extend(classes);
                 ix.built = Some(built);
-                crate::marks::seen(&self.marks.index, marker);
+                if let Some(rec) = rec {
+                    rec.record(&self.marks.index);
+                }
             }
         }
     }

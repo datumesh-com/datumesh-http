@@ -477,13 +477,12 @@ pub(crate) fn build(inner: &Inner) -> Built {
 /// Builds again only when the cells or the catalogue (the dictionary values the overview orders by) moved since the last
 /// build (CONTRACT-patch-0.6.1 item 6).
 pub(crate) fn rebuild(inner: &Inner, by: &'static str) {
-    let marker = crate::marks::read(&*inner.store);
-    if !crate::marks::moved(&inner.marks.series, marker, crate::marks::Follow::Both) {
+    let Some(rec) = crate::marks::tick(&inner.marks.series, &*inner.store, crate::marks::Follow::Both) else {
         return;
-    }
+    };
     let built = Arc::new(build(inner));
     inner.series.lock().unwrap_or_else(|p| p.into_inner()).built = Some(built);
-    crate::marks::seen(&inner.marks.series, marker);
+    rec.record(&inner.marks.series);
     inner.metrics.series_build(by);
 }
 

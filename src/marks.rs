@@ -1,9 +1,12 @@
-//! The store's change marker as the periodic jobs read it (CONTRACT-patch-0.6.1 item 6, decided 28 Nov).
+//! The store's change marker as the periodic jobs read it (CONTRACT-patch-0.6.1 item 6).
 //!
-//! A job reads the marker first and works only when the part it follows has moved since its last run. The marker is
-//! read before the job reads anything, and recorded only after the job's work succeeded, so a write that lands during
-//! a run is seen by the next tick. Without a marker (the store answers `Unsupported`, or the read fails) the job works
-//! as it did before 0.6.1.
+//! A job reads the marker first and works only when the part it follows has moved since its last successful run. Each
+//! record keeps the marker the run began at and a pending horizon (decided 28 Nov, after the second implementation): the
+//! writers in flight when the marker was read. A sequence moves at `nextval`, before its writer commits, so a change
+//! of a writer still open at the marker's read may be counted and not yet visible. While such a horizon is pending, an
+//! unchanged marker makes the job work once more when those writers have finished, then nothing until the next move.
+//!
+//! Without a marker (the store answers `Unsupported`, or a read fails) the job works on every tick, as before 0.6.1.
 
 use std::sync::Mutex;
 
@@ -20,8 +23,15 @@ pub(crate) enum Follow {
     Both,
 }
 
-/// The marker a job's last successful run read before it began.
-pub(crate) type Slot = Mutex<Option<ChangeMarker>>;
+/// What a job's last successful run saw: the marker it began at and the horizon of the writers in flight then.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Seen {
+    marker: ChangeMarker,
+    horizon: Option<u64>,
+}
+
+/// The state of one job.
+pub(crate) type Slot = Mutex<Option<Seen>>;
 
 /// The slots of the periodic jobs that read the marker.
 #[derive(Default)]
@@ -30,7 +40,8 @@ pub(crate) struct Marks {
     pub(crate) catalog: Slot,
     /// The generic words of the index thread.
     pub(crate) generic: Slot,
-    /// The value counts of the index thread (the counts follow both parts: `n_cells` changes with cell writes).
+    /// The value counts of the index thread (the counts follow both parts of the marker, but their own refresh moves
+    /// neither: `n_cells` is derived).
     pub(crate) counts: Slot,
     /// The find answers.
     pub(crate) find: Slot,
@@ -42,15 +53,24 @@ pub(crate) struct Marks {
     pub(crate) index: Slot,
 }
 
-/// The store's marker now; `None` when the store has none (`Unsupported`) or the read fails.
-pub(crate) fn read(store: &dyn Store) -> Option<ChangeMarker> {
-    store.change_marker().ok()
+/// What a run records once it has worked: the marker it began at and the writers in flight when it was read. A `None`
+/// marker (no marker from the store) records nothing: the job then works on every tick.
+pub(crate) struct Recording {
+    marker: Option<ChangeMarker>,
+    horizon: Option<u64>,
 }
 
-/// Whether a job must work: when there is no marker, when the job never ran, or when the part it follows moved.
-pub(crate) fn moved(slot: &Slot, now: Option<ChangeMarker>, follow: Follow) -> bool {
-    let Some(now) = now else { return true };
-    let Some(seen) = *slot.lock().unwrap_or_else(|p| p.into_inner()) else { return true };
+impl Recording {
+    /// Records the run in `slot`.
+    pub(crate) fn record(self, slot: &Slot) {
+        if let Some(marker) = self.marker {
+            *slot.lock().unwrap_or_else(|p| p.into_inner()) = Some(Seen { marker, horizon: self.horizon });
+        }
+    }
+}
+
+/// Whether the part of the marker `follow` names moved between `seen` and `now`.
+fn moved_since(seen: &ChangeMarker, now: &ChangeMarker, follow: Follow) -> bool {
     match follow {
         Follow::Catalogue => seen.catalogue != now.catalogue,
         Follow::Writes => seen.writes != now.writes,
@@ -58,9 +78,39 @@ pub(crate) fn moved(slot: &Slot, now: Option<ChangeMarker>, follow: Follow) -> b
     }
 }
 
-/// Records the marker `now` (read before the run) as the one the job's last successful run saw.
-pub(crate) fn seen(slot: &Slot, now: Option<ChangeMarker>) {
-    if let Some(m) = now {
-        *slot.lock().unwrap_or_else(|p| p.into_inner()) = Some(m);
+/// The tick of a job: `Some` when it must work now (then call [`Recording::record`] after the work), `None` when there
+/// is nothing to do this tick. A store that cannot give a marker, or fails to, makes every tick work (not recorded).
+pub(crate) fn tick(slot: &Slot, store: &dyn Store, follow: Follow) -> Option<Recording> {
+    let Ok(now) = store.change_marker() else { return Some(Recording { marker: None, horizon: None }) };
+    // Read right after the marker and before any work of this tick.
+    let Ok(horizon) = store.writers_in_flight() else { return Some(Recording { marker: None, horizon: None }) };
+    let work = Recording { marker: Some(now), horizon };
+    let seen = *slot.lock().unwrap_or_else(|p| p.into_inner());
+    let Some(seen) = seen else { return Some(work) };
+    if moved_since(&seen.marker, &now, follow) {
+        return Some(work);
+    }
+    match seen.horizon {
+        None => None,
+        Some(h) => match store.writers_finished(h) {
+            Ok(true) => Some(work),
+            Ok(false) => None,
+            Err(_) => Some(Recording { marker: None, horizon: None }),
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn follow_picks_the_part() {
+        let a = ChangeMarker { catalogue: 1, writes: 1 };
+        let c = ChangeMarker { catalogue: 2, writes: 1 };
+        let w = ChangeMarker { catalogue: 1, writes: 2 };
+        assert!(moved_since(&a, &c, Follow::Catalogue) && !moved_since(&a, &w, Follow::Catalogue));
+        assert!(moved_since(&a, &w, Follow::Writes) && !moved_since(&a, &c, Follow::Writes));
+        assert!(moved_since(&a, &c, Follow::Both) && moved_since(&a, &w, Follow::Both));
     }
 }
