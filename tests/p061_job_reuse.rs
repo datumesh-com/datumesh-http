@@ -245,3 +245,29 @@ async fn p061_4b_after_the_ttl_a_repeat_evaluates_again() {
     let done = finish(&a, &job2).await;
     assert_eq!(done.status, 200);
 }
+
+/// Decided 28 Nov (CONTRACT-patch-0.6.1, the test writer's readings), item 4a: a completed job is reused only for
+/// a request with a named `asof`. A current read (no `asof`) repeated after its job completed is answered as
+/// today: by the mesh's read path (the receipt stored when the job completed, which the memo and store answer at
+/// once, with no new runtime call), never from the job's envelope. So its answer is a current read's (`Link:
+/// rel="canonical"` to its as-of form, not `no-store`), and `datumesh_jobs_reused_total{state="done"}` stays 0.
+/// Passes today (nothing is reused today); pinned so 4a does not serve a current read from the job table.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn p061_4a_a_done_job_of_a_current_read_is_not_reused() {
+    let a = world(1500, |_| {}).await;
+    let current = format!("/cell/{A}/slow?tag=cur");
+    let (job, _) = job_of(&a.get(&current).await);
+    let polled = finish(&a, &job).await;
+    assert_eq!(polled.status, 200, "{}", polled.text());
+    assert_eq!(evals(&key("cur")), 1);
+
+    let r = a.get(&current).await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(r.json().get("receipt"), polled.json().get("receipt"), "the stored receipt, nothing newer was written");
+    assert_ne!(r.header("cache-control").as_deref(), Some("no-store"), "a current read's answer, not the job's");
+    let link = r.header("link").unwrap_or_default();
+    assert!(link.contains("rel=\"canonical\"") && link.contains("asof="), "a current read's Link: {link:?}");
+    assert_eq!(evals(&key("cur")), 1, "answered by the read path from the stored receipt, as today");
+    let reused = reused(&a, "done").await;
+    assert!(reused.is_nan() || reused == 0.0, "a current read is never served from a completed job: {reused}");
+}
