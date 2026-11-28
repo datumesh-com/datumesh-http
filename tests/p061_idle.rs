@@ -261,6 +261,103 @@ async fn value_counts_with_nothing_changed_read_no_cells() {
     assert_idle("the value counts", &groups, &idle);
 }
 
+/// A version of a new cell of the catalogued function `name` on `day`, written straight to the store (a receipt, its cell
+/// and its version, no catalogue write: the store's `writes` moves, its `catalogue` does not).
+fn put_cell_only(fx: &Fx, name: &str, day: &str) {
+    let (ns, f) = name.rsplit_once('/').unwrap();
+    let hash = fx.hash_of(name);
+    let date = datumesh_core::Scalar::from_lexical(datumesh_core::Type::Date, day).unwrap();
+    let args = common::args(&[("date", date)]);
+    let valid = args.clone();
+    let cell = datumesh_core::Cell { ns: ns.into(), fn_name: f.into(), fn_hash: hash, args };
+    let id = cell.id();
+    let tx = "2026-11-15T12:00:05.000000Z";
+    let r = datumesh_core::ReceiptBuilder::new()
+        .cell(cell)
+        .value(datumesh_core::Scalar::from_lexical(datumesh_core::Type::Number, "2").unwrap())
+        .valid(valid)
+        .asof(tx)
+        .tx(tx)
+        .issued(tx)
+        .publisher(ns)
+        .signer_host(HOST)
+        .licence("CC0-1.0")
+        .summary("Synthetic test data.")
+        .sign(&fx.key)
+        .unwrap_or_else(|e| panic!("the receipt: {e}"));
+    let bytes = common::receipt_json(&r);
+    let (store, h) = (fx.store.clone(), r.hash().to_string());
+    common::on_thread(move || {
+        store.put_receipt(&bytes).unwrap();
+        store.put_version(&id, tx, &h).unwrap();
+    });
+}
+
+/// FAILS today (the counts follow the catalogue only): a cell written with no catalogue write changes the cell counts, so
+/// the value counts follow the store's `writes` too (decided 28 Nov), at most once per `DATUMESH_VALUE_COUNTS_SECS`
+/// (40 s here). The index thread ticks at start and about every 30 s: a write at 5 s is counted at the tick of about 60 s
+/// (the one of 30 s is inside the interval since start); a write at 75 s is not counted at the tick of 90 s (30 s since
+/// the last refresh) but at the one of 120 s. A refresh reads every argument row of the catalogued cells (150 and more).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn value_counts_follow_cell_writes_at_most_once_per_interval() {
+    let fx = catalogue("i6-counts-writes");
+    fx.probe().arm();
+    let start = Instant::now();
+    let w = fx.serve(config(&vars(&[], &[("DATUMESH_VALUE_COUNTS_SECS", "40")]), &[])).await;
+    let f0 = relay_name("src0.org", "f000");
+    until(start, 5).await;
+    put_cell_only(&w.fx, &f0, "2026-03-03");
+    let groups = [Group::Cells];
+    let early = window(&w, &groups, 49).await; // about 6 s to 55 s: the tick of 30 s
+    assert_idle("the value counts within the interval since start", &groups, &early);
+    let first = window(&w, &groups, 20).await; // to 75 s: the tick of 60 s
+    assert!(
+        first[0] >= ENTRIES as u64,
+        "a cell was written and the interval had passed: the tick of 60 s read {} cell rows (a refresh reads {ENTRIES} \
+         and more)",
+        first[0]
+    );
+    put_cell_only(&w.fx, &f0, "2026-03-04");
+    let inside = window(&w, &groups, 29).await; // about 76 s to 105 s: the tick of 90 s
+    assert_idle("the value counts 30 s after their last refresh", &groups, &inside);
+    let second = window(&w, &groups, 28).await; // to 133 s: the tick of 120 s
+    assert!(second[0] >= ENTRIES as u64, "the second cell is counted once the interval passed: {} rows", second[0]);
+}
+
+/// FAILS today (the marker is seeded at start): a restart does not seed the value counts' marker, so the first refresh
+/// after `DATUMESH_VALUE_COUNTS_SECS` runs even with nothing changed, as before 0.6.1 (decided 28 Nov). A first mesh
+/// runs on the store and is dropped; the new mesh on the same store, with nothing written since, refreshes the counts at
+/// the index thread's tick of about 30 s.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn after_a_restart_the_first_value_counts_refresh_runs_with_nothing_changed() {
+    let fx = catalogue("i6-counts-restart");
+    let cfg = config(&vars(&[], &[("DATUMESH_VALUE_COUNTS_SECS", "1")]), &[]);
+    {
+        let (store, key, cfg) = (fx.store.clone(), fx.key.clone(), cfg.clone());
+        common::on_thread(move || {
+            let m = datumesh_http::Mesh::builder(cfg, store)
+                .signing_key(key)
+                .clock(std::sync::Arc::new(FixedClock(common::readpath::MESH_NOW)))
+                .build()
+                .unwrap();
+            std::thread::sleep(Duration::from_secs(2));
+            drop(m);
+        });
+    }
+    fx.probe().arm();
+    let start = Instant::now();
+    let w = fx.serve(cfg).await;
+    until(start, 5).await;
+    let groups = [Group::Cells];
+    let got = window(&w, &groups, 37).await; // about 5 s to 42 s: the tick of 30 s
+    assert!(
+        got[0] >= ENTRIES as u64,
+        "after a restart the value counts' first refresh past the interval read {} cell rows (a refresh reads {ENTRIES} \
+         and more)",
+        got[0]
+    );
+}
+
 // ---- (c) the takeover lists ----------------------------------------------------------------------------------------
 
 /// FAILS today: the takeover lists (the series' knobs) read every catalogue entry on every tick. Then (passes today) a
