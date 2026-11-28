@@ -3,10 +3,12 @@
 //! ```text
 //! datumesh-mesh [serve]          serve (configuration from the environment; see the README)
 //! datumesh-mesh migrate          apply the store's schema to DATABASE_URL
-//! datumesh-mesh keygen --out <file> [--publish] [--valid-from <instant>]
+//! datumesh-mesh keygen --out <file> [--publish] [--valid-from <instant>] [--rotate | --add]
 //!                                a new signing key (seed, mode 0600); --publish adds it to the
-//!                                key document of DATUMESH_HOST in the store (rotating the
-//!                                current key out at --valid-from, default now)
+//!                                key document of DATUMESH_HOST in the store. With an open key
+//!                                there (no valid_to, or a later one) it changes nothing and exits
+//!                                2 unless told: --rotate ends the open keys at --valid-from
+//!                                (default now), --add keeps them open
 //! datumesh-mesh declare --fn <name> --licence <licence> [--valid-from <instant>] [--valid-to <instant>]
 //!                                a declaration (SPEC 9.2, spec-0.4.3) in the key document of
 //!                                DATUMESH_HOST in the store: <name>, a function under that
@@ -208,10 +210,73 @@ fn read_key(path: &str) -> SigningKey {
     SigningKey::from_seed(&seed)
 }
 
+/// The keys of a key document open at `from` (no `valid_to`, or one later than `from`), as (id, valid_from).
+fn open_keys(doc: &[u8], from: &str) -> Vec<(String, String)> {
+    let Ok(v) = datumesh_core::json::parse(doc) else { return Vec::new() };
+    let Some(datumesh_core::json::Value::Array(ks)) = v.get("keys") else { return Vec::new() };
+    let text = |k: &datumesh_core::json::Value, n: &str| {
+        k.get(n).and_then(datumesh_core::json::Value::as_str).map(str::to_string)
+    };
+    ks.iter()
+        .filter_map(|k| {
+            if text(k, "valid_to").is_some_and(|t| t.as_str() <= from) {
+                return None;
+            }
+            Some((text(k, "id")?, text(k, "valid_from").unwrap_or_default()))
+        })
+        .collect()
+}
+
+/// `keygen --out <file> [--publish] [--rotate | --add]`. With `--publish` and an open key in the key document, the
+/// command changes nothing and exits 2 unless told: `--rotate` ends the open keys at the new key's `valid_from`
+/// (the rule of SPEC 9.5), `--add` keeps them open (CONTRACT-patch-0.6.1 item 5). Both is a usage error.
 fn keygen(args: &[String]) {
     let out = arg(args, "--out").unwrap_or_else(|| fail("--out"));
+    let publish = args.iter().any(|a| a == "--publish");
+    let rotate = args.iter().any(|a| a == "--rotate");
+    let add = args.iter().any(|a| a == "--add");
+    if rotate && add {
+        eprintln!("datumesh-mesh: keygen takes --rotate or --add, not both");
+        std::process::exit(2);
+    }
+    if (rotate || add) && !publish {
+        eprintln!("datumesh-mesh: --rotate and --add apply to keygen --publish");
+        std::process::exit(2);
+    }
     let mut seed = [0u8; 32];
     getrandom::fill(&mut seed).unwrap_or_else(|e| fail(e));
+    let key = SigningKey::from_seed(&seed);
+    // The key document is worked out before anything is written: a refusal leaves no key file behind.
+    let mut published = None;
+    if publish {
+        let host = std::env::var("DATUMESH_HOST").unwrap_or_else(|_| fail("DATUMESH_HOST is not set"));
+        let now = SystemClock.now();
+        let from = arg(args, "--valid-from").unwrap_or(now.clone());
+        let s = store(2);
+        let existing = s.namespace(&host).unwrap_or_else(|e| fail(e)).map(|n| n.keydoc);
+        let open = existing.as_deref().map(|d| open_keys(d, &from)).unwrap_or_default();
+        if !open.is_empty() && !rotate && !add {
+            for (id, valid_from) in &open {
+                eprintln!("open key {id} valid_from {valid_from} in the key document of {host}");
+            }
+            eprintln!(
+                "datumesh-mesh: keygen --publish would end the open key(s) at {from}; pass --rotate to end them at the new key's valid_from, or --add to keep them open"
+            );
+            std::process::exit(2);
+        }
+        let doc = match existing.as_deref() {
+            Some(d) if add => {
+                match datumesh_http::keydoc::with_registered(&host, d, &key.public_key(), &from)
+                    .unwrap_or_else(|e| fail(e))
+                {
+                    Some(doc) => doc,
+                    None => fail("the new key is already in the key document"),
+                }
+            }
+            _ => datumesh_http::keydoc::with_key(&host, existing.as_deref(), &key, &from).unwrap_or_else(|e| fail(e)),
+        };
+        published = Some((s, host, now, from, doc));
+    }
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create_new(true);
     #[cfg(unix)]
@@ -221,15 +286,8 @@ fn keygen(args: &[String]) {
     }
     let mut f = opts.open(&out).unwrap_or_else(|e| fail(format!("{out}: {e}")));
     f.write_all(format!("{}\n", datumesh_core::lexical::to_hex(&seed)).as_bytes()).unwrap_or_else(|e| fail(e));
-    let key = SigningKey::from_seed(&seed);
     println!("key id {} public {}", key.key_id(), datumesh_core::lexical::to_hex(&key.public_key()));
-    if args.iter().any(|a| a == "--publish") {
-        let host = std::env::var("DATUMESH_HOST").unwrap_or_else(|_| fail("DATUMESH_HOST is not set"));
-        let now = SystemClock.now();
-        let from = arg(args, "--valid-from").unwrap_or(now.clone());
-        let s = store(2);
-        let existing = s.namespace(&host).unwrap_or_else(|e| fail(e)).map(|n| n.keydoc);
-        let doc = datumesh_http::keydoc::with_key(&host, existing.as_deref(), &key, &from).unwrap_or_else(|e| fail(e));
+    if let Some((s, host, now, from, doc)) = published {
         s.put_namespace(&host, &doc, &now).unwrap_or_else(|e| fail(e));
         println!("published in the key document of {host} from {from}");
     }

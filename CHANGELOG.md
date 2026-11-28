@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.6.1
+
+Additive; no stored row changes. Items 6 and 7 of the patch follow in later releases.
+
+- **A request matching a job is answered from it (CONTRACT-patch-0.6.1 4a, 4b).** The job table is indexed by the request
+  (cell id, asof and pin). A `/cell` or `/cells` request matching a job still running is answered `202` with that job's id,
+  poll URL and a fresh estimate, with no second evaluation. A request that names an asof and matches a completed job is
+  answered with the job's envelope, exactly as a poll answers it (that counts as serving it, and starts its TTL). A current
+  read is never answered from a completed job: it is evaluated as before. The index is pruned with the table, and the table
+  keeps `DATUMESH_MAX_JOBS` and `DATUMESH_JOB_TTL` as before. New metric `datumesh_jobs_reused_total{state="running"|"done"}`.
+  A client that polls `poll` (or re-sends the request, which now gets the same job) finishes; re-sending the `/cell` request
+  while a job runs is no longer a new evaluation.
+- **`datumesh-mesh keygen --publish` never ends an open key unless told to (CONTRACT-patch-0.6.1 item 5).** With an open key
+  in the namespace's key document (no `valid_to`, or a later one), the command changes nothing (no key file, no document
+  write), prints the open key ids and their `valid_from`, and exits 2. `--rotate` ends the open keys at the new key's
+  `valid_from` (the former behaviour); `--add` keeps them open; both together is a usage error (exit 2). With no open key,
+  `--publish` adds the key as before. `--rotate` and `--add` without `--publish` are a usage error.
+
 ## 0.6.0
 
 Requires datumesh-store 0.7.2 (migrations 19 and 15: `listings.unreached_since`, a listed name's own clock; migrations 18 and 14:
