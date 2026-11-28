@@ -248,16 +248,19 @@ async fn generic_words_are_rebuilt_only_when_the_catalogue_moved() {
 // ---- (c) the value counts --------------------------------------------------------------------------------------------
 
 /// FAILS today: with `DATUMESH_VALUE_COUNTS_SECS=1` the value counts are due on every tick of the index thread (30 s),
-/// and `refresh_value_counts` reads every argument row of every catalogued function's cells.
+/// and `refresh_value_counts` reads every argument row of every catalogued function's cells. The window skips the first
+/// refresh past the interval, which a restart runs (see the test after a restart).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn value_counts_with_nothing_changed_read_no_cells() {
     let fx = catalogue("i6-counts");
     fx.probe().arm();
     let start = Instant::now();
     let w = fx.serve(config(&vars(&[], &[("DATUMESH_VALUE_COUNTS_SECS", "1")]), &[])).await;
-    until(start, 8).await;
+    // The marker is not seeded at start (decided 28 Nov), so the tick of about 30 s refreshes the counts and records
+    // it; the window is the tick of about 60 s, the first with a recorded marker and nothing changed.
+    until(start, 38).await;
     let groups = [Group::Cells, Group::KeyValues];
-    let idle = window(&w, &groups, 37).await;
+    let idle = window(&w, &groups, 37).await; // about 38 s to 75 s
     assert_idle("the value counts", &groups, &idle);
 }
 
