@@ -122,10 +122,14 @@ impl Inner {
     /// into it. A request never calls this. The store is read without the lock held, so a request is not held
     /// up by a build.
     pub(crate) fn refresh_index(&self) {
+        // The store's change marker is read first (CONTRACT-patch-0.6.1 item 6): with the writes unchanged since the last
+        // build, the index is not built again (only classes not yet indexed are added, as before).
+        let marker = crate::marks::read(&*self.store);
+        let unchanged = !crate::marks::moved(&self.marks.index, marker, crate::marks::Follow::Writes);
         let (mut classes, missing) = {
             let ix = self.known.lock().unwrap_or_else(|p| p.into_inner());
             match ix.built.as_ref() {
-                Some(b) if b.at.elapsed() <= self.config.index_secs => {
+                Some(b) if unchanged || b.at.elapsed() <= self.config.index_secs => {
                     let missing: Vec<String> = ix.classes.iter().filter(|c| !b.held.contains(*c)).cloned().collect();
                     if missing.is_empty() {
                         return;
@@ -143,6 +147,7 @@ impl Inner {
                 let mut ix = self.known.lock().unwrap_or_else(|p| p.into_inner());
                 ix.classes.extend(classes);
                 ix.built = Some(built);
+                crate::marks::seen(&self.marks.index, marker);
             }
         }
     }

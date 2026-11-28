@@ -862,15 +862,24 @@ fn build_from(inner: &Inner, read: Read) -> Built {
 
 /// Runs one build when the catalogue changed since the last one (or none is built yet), and makes it the one requests read;
 /// counted as `by`. A build that finds the generation unchanged builds nothing and counts nothing.
+///
+/// The store's change marker is read first: with the catalogue's counter unchanged since the last build, nothing is read
+/// (CONTRACT-patch-0.6.1 item 6).
 pub(crate) fn rebuild(inner: &Inner, by: &'static str) {
+    let marker = crate::marks::read(&*inner.store);
+    if !crate::marks::moved(&inner.marks.catalog, marker, crate::marks::Follow::Catalogue) {
+        return;
+    }
     let now = inner.now();
     let host = inner.config.host.clone();
     let Some(read) = read(inner, &host, &now) else { return };
     if built(inner).is_some_and(|b| b.generation == read.generation) {
+        crate::marks::seen(&inner.marks.catalog, marker);
         return;
     }
     let b = build_from(inner, read);
     *inner.catalog.lock().unwrap_or_else(|p| p.into_inner()) = Some(Arc::new(b));
+    crate::marks::seen(&inner.marks.catalog, marker);
     inner.metrics.catalog_build(by);
 }
 

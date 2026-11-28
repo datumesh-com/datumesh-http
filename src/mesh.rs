@@ -193,6 +193,7 @@ impl MeshBuilder {
             unnamed: Mutex::new(HashSet::new()),
             series: Mutex::new(crate::series::Memo::default()),
             catalog: Mutex::new(None),
+            marks: crate::marks::Marks::at_start(&*self.store),
             challenges: Mutex::new(crate::keynames::Challenges::default()),
             keys_lock: Mutex::new(()),
             own_key_id,
@@ -496,6 +497,8 @@ pub(crate) struct Inner {
     pub(crate) series: Mutex<crate::series::Memo>,
     /// The catalogue's last build: its root, its `held` text and its pages (CONTRACT-classes-round C7 to C9).
     pub(crate) catalog: Mutex<Option<Arc<crate::catalog_view::Built>>>,
+    /// The change marker each periodic job last ran on (CONTRACT-patch-0.6.1 item 6).
+    pub(crate) marks: crate::marks::Marks,
     /// The challenges of `POST /x/keys` issued and not yet used (QUESTIONS-build2 D39).
     pub(crate) challenges: Mutex<crate::keynames::Challenges>,
     /// One registration at a time: the key document is read and written as a whole.

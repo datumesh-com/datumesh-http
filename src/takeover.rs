@@ -60,9 +60,16 @@ pub(crate) fn build(inner: &Inner) -> Lists {
 }
 
 /// Runs one build of the lists and makes it the one requests read (the takeover thread).
+///
+/// Builds again only when the catalogue moved since the last build (CONTRACT-patch-0.6.1 item 6).
 pub(crate) fn refresh(inner: &Inner) {
+    let marker = crate::marks::read(&*inner.store);
+    if !crate::marks::moved(&inner.marks.takeover, marker, crate::marks::Follow::Catalogue) {
+        return;
+    }
     let lists = Arc::new(build(inner));
     *inner.takeover.lock().unwrap_or_else(|p| p.into_inner()) = Some(lists);
+    crate::marks::seen(&inner.marks.takeover, marker);
 }
 
 /// The relayed functions of `domain` as the last build has them; `None` before the first build.

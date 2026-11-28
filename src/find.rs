@@ -1060,9 +1060,16 @@ pub(crate) fn empty_answer(inner: &Inner, limit: usize) -> Option<Value> {
 
 /// Runs one build of the find answers and makes it the one requests read (the find thread), and counts the open
 /// dictionary keys for the metrics (CONTRACT-0.4.9 H7).
+///
+/// Builds again only when the catalogue moved since the last build (CONTRACT-patch-0.6.1 item 6).
 pub(crate) fn refresh(inner: &Inner) {
+    let marker = crate::marks::read(&*inner.store);
+    if !crate::marks::moved(&inner.marks.find, marker, crate::marks::Follow::Catalogue) {
+        return;
+    }
     let b = Arc::new(build(inner));
     *inner.find.lock().unwrap_or_else(|p| p.into_inner()) = Some(b);
+    crate::marks::seen(&inner.marks.find, marker);
     inner.metrics.set_open_keys(count_open_keys(inner));
 }
 
@@ -1167,20 +1174,28 @@ pub(crate) fn reindex(inner: &Inner) {
     let store: &dyn Store = &*inner.store;
     // The value counts first `DATUMESH_VALUE_COUNTS_SECS` after start, then at most once per that interval
     // (CONTRACT-0.4.9 H4; CONTRACT-round-0.7-P HP6: not in the first build).
+    // The store's change marker is read first (CONTRACT-patch-0.6.1 item 6): the value counts and the generic words are
+    // built again only when the catalogue moved since their last build.
+    let marker = crate::marks::read(store);
     let due = {
         let mut at = inner.value_counts_at.lock().unwrap_or_else(|p| p.into_inner());
         let due = at.is_none_or(|t| t.elapsed() >= inner.config.value_counts_refresh);
-        if due {
+        if due && crate::marks::moved(&inner.marks.counts, marker, crate::marks::Follow::Catalogue) {
             *at = Some(Instant::now());
+            due
+        } else {
+            false
         }
-        due
     };
-    if due {
-        let _ = store.refresh_value_counts();
+    if due && store.refresh_value_counts().is_ok() {
+        crate::marks::seen(&inner.marks.counts, marker);
     }
-    let generic = generic_words(store);
-    if let Ok(mut g) = inner.generic.write() {
-        *g = Arc::new(generic);
+    if crate::marks::moved(&inner.marks.generic, marker, crate::marks::Follow::Catalogue) {
+        let generic = generic_words(store);
+        if let Ok(mut g) = inner.generic.write() {
+            *g = Arc::new(generic);
+        }
+        crate::marks::seen(&inner.marks.generic, marker);
     }
     let (Some(ec), true) = (inner.embed.as_ref(), store.vector_available()) else { return };
     loop {

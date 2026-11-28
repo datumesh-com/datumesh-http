@@ -2,7 +2,7 @@
 
 ## 0.6.1
 
-Additive; no stored row changes. Items 6 and 7 of the patch follow in later releases.
+Additive; no stored row changes. Requires datumesh-store 0.7.3 (migrations 20 and 16: the change marker, applied at start).
 
 - **A request matching a job is answered from it (CONTRACT-patch-0.6.1 4a, 4b).** The job table is indexed by the request
   (cell id, asof and pin). A `/cell` or `/cells` request matching a job still running is answered `202` with that job's id,
@@ -17,6 +17,12 @@ Additive; no stored row changes. Items 6 and 7 of the patch follow in later rele
   write), prints the open key ids and their `valid_from`, and exits 2. `--rotate` ends the open keys at the new key's
   `valid_from` (the former behaviour); `--add` keeps them open; both together is a usage error (exit 2). With no open key,
   `--publish` adds the key as before. `--rotate` and `--add` without `--publish` are a usage error.
+- **The periodic jobs read the change marker first (CONTRACT-patch-0.6.1 item 6).** An idle mesh no longer reads its
+  catalogue every 300 s. Each job reads `Store::change_marker()` and works only when the part it follows moved since its last
+  successful run: the catalogue view (`catalog` counter) before its read; the generic words and the value counts of the index
+  thread (`catalog`); the find answers (`catalog`); the takeover lists (`catalog`); the series overviews (`writes` and
+  `catalog`, since the dictionary values they order by are catalogue writes); the object index (`writes`). When the store has
+  no marker (`Unsupported`) each job works as before. No new configuration.
 
 ## 0.6.0
 
