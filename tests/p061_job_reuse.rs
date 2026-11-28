@@ -193,7 +193,9 @@ async fn p061_4a_batch_items_reuse_jobs_both_ways() {
     let (job2, _) = job_of(&a.get(&cell("b2")).await);
     assert_eq!(job2, job_b, "/cell gets the batch's job");
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(evals(&key("b2")), 1);
+    // The engine evaluates one computed cell at a time (its evaluator lock): b2 may still wait behind b1 here,
+    // so "no second evaluation" is at most one now, and exactly one once its job is done (below).
+    assert!(evals(&key("b2")) <= 1, "no second evaluation for /cell");
 
     // Done: the batch item is the job's envelope.
     let polled = finish(&a, &job).await;
@@ -204,6 +206,8 @@ async fn p061_4a_batch_items_reuse_jobs_both_ways() {
     let want: serde_json::Value = serde_json::from_slice(&polled.body).unwrap();
     assert_eq!(items[0]["envelope"], want, "the job's envelope");
     assert_eq!(evals(&key("b1")), 1);
+    assert_eq!(finish(&a, &job_b).await.status, 200);
+    assert_eq!(evals(&key("b2")), 1, "the batch's job was evaluated once");
 }
 
 /// Item 4b, count: a repeat of a running job's request needs no new table entry, so with the table full
