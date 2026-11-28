@@ -1219,12 +1219,32 @@ impl Inner {
         let (refused, private) = self.policy(&target, principal);
         let reply = match refused {
             Some(r) => r,
-            None => self.answer_target(&target, now, private, link),
+            None => match self.reused(&target) {
+                Some(r) => return r,
+                None => self.answer_target(&target, now, private, link),
+            },
         };
         // What the request resolved is per request: the answers are built from cached bytes.
         match &target.resolved {
             Some(r) => envelope::with_resolved(reply, r),
             None => reply,
+        }
+    }
+
+    /// The reply of a request matching a job (CONTRACT-patch-0.6.1 4a): a running job's `pending` with its
+    /// own id, poll URL and a fresh estimate; a done job's envelope, for a request that names an asof.
+    fn reused(&self, target: &Target) -> Option<Reply> {
+        let request = crate::http::request_of(target)?;
+        match self.jobs.reuse(&request, target.asof().is_some())? {
+            crate::jobs::Reuse::Running(id, request, elapsed) => {
+                let poll = format!("{}/jobs/{id}", self.config.origin());
+                let est = self.jobs.estimate(elapsed);
+                match datumesh_core::Pending::new(&id, est, &poll, request) {
+                    Ok(p) => Some(Reply::json(202, envelope::pending(&p), Cache::NoStore)),
+                    Err(_) => Some(envelope::error_reply(ErrorCode::EvalUnavailable)),
+                }
+            }
+            crate::jobs::Reuse::Done(r) => Some(r),
         }
     }
 

@@ -138,7 +138,7 @@ async fn within_budget(
 }
 
 /// The request description of a target: its cell id, asof and pin (spec-0.4.2).
-fn request_of(t: &crate::call::Target) -> Option<CoreRequest> {
+pub(crate) fn request_of(t: &crate::call::Target) -> Option<CoreRequest> {
     let r = CoreRequest::new(t.cell_id(), t.asof()).ok()?;
     match &t.pin {
         Some(p) => r.with_pin(p).ok(),
@@ -1388,6 +1388,11 @@ pub(crate) fn metrics_text(inner: &Inner, listed_names: Option<u64>) -> String {
         "counter",
         inner.jobs.created.load(Relaxed).to_string(),
     );
+    let _ = writeln!(out, "# HELP datumesh_jobs_reused_total Requests answered from a job the table holds (4a).");
+    let _ = writeln!(out, "# TYPE datumesh_jobs_reused_total counter");
+    let _ =
+        writeln!(out, "datumesh_jobs_reused_total{{state=\"running\"}} {}", inner.jobs.reused_running.load(Relaxed));
+    let _ = writeln!(out, "datumesh_jobs_reused_total{{state=\"done\"}} {}", inner.jobs.reused_done.load(Relaxed));
     g(
         &mut out,
         "datumesh_rate_limited_total",
