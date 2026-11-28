@@ -217,6 +217,35 @@ async fn catalogue_refresh_after_a_publish_builds_once() {
     assert_eq!(catalog_builds(&w).await, 2, "built once: the ticks after it build nothing");
 }
 
+/// A change in flight when the marker is read is not lost (decided 28 Nov, after the second implementation). Another
+/// connection changes a catalogue entry in a transaction it holds open across several ticks: the marker has moved, the
+/// change is not yet visible. After it commits, the catalogue pages are built again within a few ticks, though no write
+/// follows. Today the job records the moved marker at a tick during the transaction and never builds again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn catalogue_refresh_sees_a_change_that_was_in_flight_at_a_tick() {
+    let fx = catalogue("i6-cat-flight");
+    let w = fx.serve(config(&vars(&["catalog"], &[("DATUMESH_CATALOG_REFRESH_SECS", "1")]), &[])).await;
+    assert!(until_catalog_builds(&w, 1, 60).await >= 1, "the first catalogue build");
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let name = relay_name("src0.org", "f000");
+    let held = w.fx.probe().hold_open(&format!(
+        "UPDATE catalog_entries SET description = 'Changed in a held transaction.' WHERE name = '{name}';"
+    ));
+    tokio::time::sleep(Duration::from_secs(4)).await; // several ticks with the writer in flight
+    let at_commit = catalog_builds(&w).await;
+    held.commit();
+    let after = until_catalog_builds(&w, at_commit + 1, 10).await;
+    assert!(
+        after > at_commit,
+        "a change committed after a tick that saw the marker move is built within a few ticks ({at_commit} builds at the \
+         commit, {after} after)"
+    );
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let settled = catalog_builds(&w).await;
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(catalog_builds(&w).await, settled, "once the writer has finished, the ticks build nothing more");
+}
+
 // ---- (b) the generic words of the index thread ---------------------------------------------------------------------
 
 /// FAILS today: `find::reindex` reads up to `GENERIC_ENTRIES` catalogue entries for the generic words on every tick (at

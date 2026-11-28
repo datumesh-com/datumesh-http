@@ -118,7 +118,52 @@ fn admin_client(url: &str) -> Client {
     cfg.connect(NoTls).unwrap()
 }
 
+/// A transaction on another connection that ran some statements and is not yet ended ([`Probe::hold_open`]).
+pub struct Held {
+    end: Option<std::sync::mpsc::Sender<bool>>,
+    t: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Held {
+    /// Commits the held transaction and waits for it.
+    pub fn commit(mut self) {
+        self.finish(true);
+    }
+
+    fn finish(&mut self, commit: bool) {
+        if let Some(end) = self.end.take() {
+            let _ = end.send(commit);
+        }
+        if let Some(t) = self.t.take() {
+            t.join().unwrap();
+        }
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.finish(false);
+    }
+}
+
 impl Probe {
+    /// Begins a transaction on a connection of its own (as the database owner, as another process would write), runs
+    /// `sql` in it and returns with the transaction open: a writer in flight.
+    pub fn hold_open(&self, sql: &str) -> Held {
+        let (url, sql) = (self.db_url.clone(), sql.to_string());
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let (end_tx, end_rx) = std::sync::mpsc::channel::<bool>();
+        let t = std::thread::spawn(move || {
+            let mut c = admin_client(&url);
+            c.batch_execute(&format!("BEGIN; {sql}")).unwrap();
+            ready_tx.send(()).unwrap();
+            let commit = end_rx.recv().unwrap_or(false);
+            c.batch_execute(if commit { "COMMIT" } else { "ROLLBACK" }).unwrap();
+        });
+        ready_rx.recv().expect("the held transaction began");
+        Held { end: Some(end_tx), t: Some(t) }
+    }
+
     /// Row-level security on the tables of every group, each row a statement visits counted.
     pub fn arm(&self) {
         let (url, role) = (self.db_url.clone(), self.role.clone());
