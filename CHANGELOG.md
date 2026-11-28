@@ -23,6 +23,11 @@ Additive; no stored row changes. Requires datumesh-store 0.7.3 (migrations 20 an
   thread (`catalog`); the find answers (`catalog`); the takeover lists (`catalog`); the series overviews (`writes` and
   `catalog`, since the dictionary values they order by are catalogue writes); the object index (`writes`). When the store has
   no marker (`Unsupported`) each job works as before. No new configuration.
+- **`/x/calc` reads a stored slice in pages (CONTRACT-patch-0.6.1 item 7).** The members are read in keyset pages of 1,000
+  with one `receipts_many` call per page; the trust label of a receipt is kept by its hash for the mesh's life (at most
+  100,000 entries; the cache is cleared when full); within one calculation the members of a slice are read once, and the
+  fuel is still charged on every read. The answers, their lineage and receipts are unchanged; a missing receipt is still an
+  `E_EVAL_UNAVAILABLE` store error.
 
 ## 0.6.0
 

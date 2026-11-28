@@ -194,6 +194,7 @@ impl MeshBuilder {
             series: Mutex::new(crate::series::Memo::default()),
             catalog: Mutex::new(None),
             marks: crate::marks::Marks::at_start(&*self.store),
+            trust_labels: Mutex::new(HashMap::new()),
             challenges: Mutex::new(crate::keynames::Challenges::default()),
             keys_lock: Mutex::new(()),
             own_key_id,
@@ -499,6 +500,8 @@ pub(crate) struct Inner {
     pub(crate) catalog: Mutex<Option<Arc<crate::catalog_view::Built>>>,
     /// The change marker each periodic job last ran on (CONTRACT-patch-0.6.1 item 6).
     pub(crate) marks: crate::marks::Marks,
+    /// The trust label of each receipt hash a calculation has read (CONTRACT-patch-0.6.1 item 7); bounded, see `calc`.
+    pub(crate) trust_labels: Mutex<HashMap<String, String>>,
     /// The challenges of `POST /x/keys` issued and not yet used (QUESTIONS-build2 D39).
     pub(crate) challenges: Mutex<crate::keynames::Challenges>,
     /// One registration at a time: the key document is read and written as a whole.

@@ -13,7 +13,7 @@
 //! function in the store), so a formula that is not bound has no engine entry point in 0.5.0; this
 //! module is the scope the engine's whatif runs in, over the same store reads.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -34,6 +34,12 @@ use crate::testrun::{self, Built, Overlay};
 pub(crate) const MAX_FORMULA: usize = 4096;
 /// The fuel of an evaluation: the engine's default (SPEC 15.12).
 const FUEL: u64 = 10_000_000;
+
+/// The members of a stored slice are read in keyset pages of this many (CONTRACT-patch-0.6.1 item 7, 7a (i)).
+const PAGE: usize = 1_000;
+
+/// The most trust labels the mesh keeps, by receipt hash (CONTRACT-patch-0.6.1 item 7, 7a (ii)); when full it is cleared.
+pub(crate) const TRUST_LABELS_MAX: usize = 100_000;
 /// How deep computed cells may nest (as a test run's).
 const DEPTH: usize = 200;
 
@@ -82,6 +88,9 @@ pub(crate) struct Run<'a> {
     lineage: Vec<Entry>,
     /// The lineage's keys: a call and its receipt, so that each is listed once.
     seen: HashSet<(String, Option<String>)>,
+    /// The members of each stored slice this run has read, by slice key and hash (7a (iii)); fuel is still charged on
+    /// every read.
+    members: HashMap<String, Vec<(Args, Version)>>,
 }
 
 /// The call of a cell: `<name>(<arg>: <literal>, ...)`, as a formula writes it.
@@ -128,6 +137,7 @@ impl<'a> Run<'a> {
             built: BTreeMap::new(),
             lineage: Vec::new(),
             seen: HashSet::new(),
+            members: HashMap::new(),
         }
     }
 
@@ -257,24 +267,84 @@ impl<'a> Run<'a> {
         ]);
         let core = Slice::from_value(&sv).map_err(store_err)?;
         let t = self.asof.clone();
-        // At most the fuel left plus one is read: more members than that is the budget (CONTRACT-round-0.7-P HP8).
+        // Keyset pages of PAGE members (7a (i)): each page's budget is checked, and its receipts are read with one call.
         let remaining = FUEL.saturating_sub(self.used) as usize;
-        let values = self.store.slice_page(&core, &t, None, remaining.saturating_add(1)).map_err(store_err)?;
-        if values.len() > remaining {
-            return Err(CalcError::Budget);
-        }
-        let mut out = Vec::new();
-        for sv in values {
+        let mut pages: Vec<datumesh_store::SliceValue> = Vec::new();
+        let mut after: Option<Vec<u8>> = None;
+        loop {
             self.tick().map_err(|_| CalcError::Budget)?;
-            let args = testrun::plain_args(&sv.cell.args);
-            let receipt = sv.version.receipt_hash.clone();
-            let r = self.receipt(&receipt)?;
-            let trust = self.trust_of(&r);
-            self.note(&slice.name, &args, Some(&receipt), &trust);
-            let version = Version { value: sv.value, receipt_hash: receipt, tx: sv.version.tx, asof: sv.version.asof };
-            out.push((args, version));
+            let page = self.store.slice_page(&core, &t, after.as_deref(), PAGE).map_err(store_err)?;
+            let n = page.len();
+            // At most the fuel left plus one is read: more members than that is the budget (CONTRACT-round-0.7-P HP8).
+            if pages.len() + n > remaining {
+                return Err(CalcError::Budget);
+            }
+            after = page.last().map(|v| v.sort_key.clone());
+            pages.extend(page);
+            if n < PAGE {
+                break;
+            }
+        }
+        let mut out = Vec::with_capacity(pages.len());
+        for chunk in pages.chunks(PAGE) {
+            let labels = self.trust_labels(chunk.iter().map(|sv| sv.version.receipt_hash.as_str()).collect())?;
+            for sv in chunk {
+                self.tick().map_err(|_| CalcError::Budget)?;
+                let args = testrun::plain_args(&sv.cell.args);
+                let receipt = sv.version.receipt_hash.clone();
+                let trust = labels.get(&receipt).cloned().unwrap_or_default();
+                self.note(&slice.name, &args, Some(&receipt), &trust);
+                let version = Version {
+                    value: sv.value.clone(),
+                    receipt_hash: receipt,
+                    tx: sv.version.tx.clone(),
+                    asof: sv.version.asof.clone(),
+                };
+                out.push((args, version));
+            }
         }
         Ok(out)
+    }
+
+    /// The trust label of each of `hashes` (receipts): the mesh's cache by hash, and the receipts it lacks read in one
+    /// `receipts_many` call. A receipt that is not stored is `CalcError::Store`.
+    fn trust_labels(&self, hashes: Vec<&str>) -> Result<HashMap<String, String>, CalcError> {
+        let mut labels: HashMap<String, String> = HashMap::new();
+        let mut missing: Vec<&str> = Vec::new();
+        let mut asked: HashSet<&str> = HashSet::new();
+        {
+            let cache = self.inner.trust_labels.lock().unwrap_or_else(|p| p.into_inner());
+            for h in hashes {
+                if !asked.insert(h) {
+                    continue;
+                }
+                match cache.get(h) {
+                    Some(t) => {
+                        labels.insert(h.to_string(), t.clone());
+                    }
+                    None => missing.push(h),
+                }
+            }
+        }
+        if missing.is_empty() {
+            return Ok(labels);
+        }
+        let bytes = self.store.receipts_many(&missing).map_err(store_err)?;
+        let mut fresh = Vec::with_capacity(missing.len());
+        for (h, b) in missing.iter().zip(bytes) {
+            let b = b.ok_or_else(|| CalcError::Store(format!("receipt {h} is not stored")))?;
+            let r = Receipt::from_json(&b).map_err(store_err)?;
+            fresh.push((h.to_string(), self.trust_of(&r)));
+        }
+        let mut cache = self.inner.trust_labels.lock().unwrap_or_else(|p| p.into_inner());
+        for (h, t) in fresh {
+            if cache.len() >= TRUST_LABELS_MAX {
+                cache.clear();
+            }
+            cache.insert(h.clone(), t.clone());
+            labels.insert(h, t);
+        }
+        Ok(labels)
     }
 }
 
@@ -375,8 +445,17 @@ impl World for Run<'_> {
             }
             out
         } else {
-            let f = b.function.clone();
-            self.stored_members(slice, &hash, &f).map_err(Stop::World)?
+            // A slice read once per run is remembered (7a (iii)); its fuel is charged below, on every read.
+            let key = format!("{slice:?}|{hash}");
+            match self.members.get(&key) {
+                Some(m) => m.clone(),
+                None => {
+                    let f = b.function.clone();
+                    let m = self.stored_members(slice, &hash, &f).map_err(Stop::World)?;
+                    self.members.insert(key, m.clone());
+                    m
+                }
+            }
         };
         self.charge(members.len() as u64)?;
         Ok(members)
