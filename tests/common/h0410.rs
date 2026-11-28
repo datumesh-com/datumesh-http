@@ -80,6 +80,8 @@ pub enum Group {
     Catalog,
     /// `key_values`: the dictionary values.
     KeyValues,
+    /// `receipts`: the signed receipts (http 0.6.1 item 7). A slice read joins it too (the members' values).
+    Receipts,
 }
 
 impl Group {
@@ -89,6 +91,7 @@ impl Group {
             Group::Tests => "probe_tests",
             Group::Catalog => "probe_catalog",
             Group::KeyValues => "probe_key_values",
+            Group::Receipts => "probe_receipts",
         }
     }
 
@@ -98,11 +101,12 @@ impl Group {
             Group::Tests => &["function_tests"],
             Group::Catalog => &["catalog_entries"],
             Group::KeyValues => &["key_values"],
+            Group::Receipts => &["receipts"],
         }
     }
 }
 
-const ALL: [Group; 4] = [Group::Cells, Group::Tests, Group::Catalog, Group::KeyValues];
+const ALL: [Group; 5] = [Group::Cells, Group::Tests, Group::Catalog, Group::KeyValues, Group::Receipts];
 
 pub struct Probe {
     pub db_url: String,
@@ -155,6 +159,74 @@ impl Probe {
                 .unwrap_or_else(|e| panic!("the probe is not armed: {e}"));
             row.get::<_, i64>(0) as u64
         })
+    }
+
+    /// After [`Probe::arm`]: also records each statement that visits a row of a group's tables (http 0.6.1 item 7: the
+    /// number of store calls, not rows). A statement is told apart by its backend and its `statement_timestamp()` (the
+    /// time the server received it): two statements of one connection never share a microsecond. A restrictive
+    /// `SELECT` policy (combined with the permissive one of the arm by AND, so both run on every row visited) records
+    /// the statement once per group, with whether its text names `cell_args` (a slice read does; a receipt lookup by
+    /// hash does not).
+    pub fn arm_statements(&self, groups: &[Group]) {
+        let url = self.db_url.clone();
+        let groups = groups.to_vec();
+        on_thread(move || {
+            let mut c = admin_client(&url);
+            c.batch_execute(
+                "CREATE TABLE IF NOT EXISTS probe_statements (grp text NOT NULL, pid int NOT NULL, at timestamptz NOT NULL, \
+                     slice boolean NOT NULL, PRIMARY KEY (grp, pid, at)); \
+                 CREATE OR REPLACE FUNCTION probe_stmt(g text) RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER \
+                     SET search_path = public AS $f$ \
+                 BEGIN \
+                     INSERT INTO probe_statements VALUES (g, pg_backend_pid(), statement_timestamp(), \
+                         coalesce(current_query(), '') LIKE '%cell_args%') ON CONFLICT DO NOTHING; \
+                     RETURN true; \
+                 END $f$",
+            )
+            .unwrap();
+            for g in groups {
+                for t in g.tables() {
+                    c.batch_execute(&format!(
+                        "CREATE POLICY probe_stmt ON {t} AS RESTRICTIVE FOR SELECT USING (probe_stmt('{}'))",
+                        g.seq()
+                    ))
+                    .unwrap_or_else(|e| panic!("arming the statements of {t}: {e}"));
+                }
+            }
+        });
+    }
+
+    /// The statements that visited a row of the group's tables since [`Probe::arm_statements`]: all of them
+    /// (`slices: None`), only those whose text names `cell_args` (`Some(true)`, the slice reads), or only the others
+    /// (`Some(false)`, e.g. the receipt lookups by hash).
+    pub fn statements(&self, g: Group, slices: Option<bool>) -> u64 {
+        let url = self.db_url.clone();
+        let seq = g.seq();
+        on_thread(move || {
+            let mut c = admin_client(&url);
+            let row = c
+                .query_one(
+                    "SELECT count(*) FROM probe_statements WHERE grp = $1 AND ($2::boolean IS NULL OR slice = $2)",
+                    &[&seq, &slices],
+                )
+                .unwrap_or_else(|e| panic!("the statements are not armed: {e}"));
+            row.get::<_, i64>(0) as u64
+        })
+    }
+
+    /// Hides the receipt `hash` from every statement whose text does not name `cell_args`: the slice read still sees its
+    /// member (the store's foreign key keeps the row), and a lookup of the receipt by hash finds none, as a receipt that
+    /// is not stored (http 0.6.1 item 7: a missing receipt is still `CalcError::Store`).
+    pub fn hide_receipt(&self, hash: &str) {
+        let (url, hash) = (self.db_url.clone(), hash.to_string());
+        on_thread(move || {
+            let mut c = admin_client(&url);
+            c.batch_execute(&format!(
+                "CREATE POLICY probe_hide ON receipts AS RESTRICTIVE FOR SELECT \
+                     USING (hash <> '{hash}' OR coalesce(current_query(), '') LIKE '%cell_args%')"
+            ))
+            .unwrap();
+        });
     }
 }
 
