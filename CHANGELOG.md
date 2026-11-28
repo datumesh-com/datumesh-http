@@ -19,8 +19,9 @@ Additive; no stored row changes. Requires datumesh-store 0.7.3 (migrations 20 an
   `--publish` adds the key as before. `--rotate` and `--add` without `--publish` are a usage error.
 - **The periodic jobs read the change marker first (CONTRACT-patch-0.6.1 item 6).** An idle mesh no longer reads its
   catalogue every 300 s. Each job reads `Store::change_marker()` and works only when the part it follows moved since its last
-  successful run: the catalogue view (`catalog` counter) before its read; the generic words and the value counts of the index
-  thread (`catalog`); the find answers (`catalog`); the takeover lists (`catalog`); the series overviews (`writes` and
+  successful run: the catalogue view (`catalog` counter) before its read; the generic words of the index
+  thread (`catalog`); the value counts of the index thread (`catalog` or `writes`, at most once per
+  `DATUMESH_VALUE_COUNTS_SECS`; a restart does not seed them, so the first refresh after the interval runs); the find answers (`catalog`); the takeover lists (`catalog`); the series overviews (`writes` and
   `catalog`, since the dictionary values they order by are catalogue writes); the object index (`writes`). When the store has
   no marker (`Unsupported`) each job works as before. No new configuration.
 - **`/x/calc` reads a stored slice in pages (CONTRACT-patch-0.6.1 item 7).** The members are read in keyset pages of 1,000

@@ -1174,13 +1174,14 @@ pub(crate) fn reindex(inner: &Inner) {
     let store: &dyn Store = &*inner.store;
     // The value counts first `DATUMESH_VALUE_COUNTS_SECS` after start, then at most once per that interval
     // (CONTRACT-0.4.9 H4; CONTRACT-round-0.7-P HP6: not in the first build).
-    // The store's change marker is read first (CONTRACT-patch-0.6.1 item 6): the value counts and the generic words are
-    // built again only when the catalogue moved since their last build.
+    // The store's change marker is read first (CONTRACT-patch-0.6.1 item 6): the value counts are built again only when
+    // the catalogue or the writes moved (`n_cells` changes with cell writes) and at most once per interval; the generic
+    // words only when the catalogue moved.
     let marker = crate::marks::read(store);
     let due = {
         let mut at = inner.value_counts_at.lock().unwrap_or_else(|p| p.into_inner());
         let due = at.is_none_or(|t| t.elapsed() >= inner.config.value_counts_refresh);
-        if due && crate::marks::moved(&inner.marks.counts, marker, crate::marks::Follow::Catalogue) {
+        if due && crate::marks::moved(&inner.marks.counts, marker, crate::marks::Follow::Both) {
             *at = Some(Instant::now());
             due
         } else {

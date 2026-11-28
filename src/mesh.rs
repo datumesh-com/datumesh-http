@@ -193,7 +193,7 @@ impl MeshBuilder {
             unnamed: Mutex::new(HashSet::new()),
             series: Mutex::new(crate::series::Memo::default()),
             catalog: Mutex::new(None),
-            marks: crate::marks::Marks::at_start(&*self.store),
+            marks: crate::marks::Marks::default(),
             trust_labels: Mutex::new(HashMap::new()),
             challenges: Mutex::new(crate::keynames::Challenges::default()),
             keys_lock: Mutex::new(()),
