@@ -802,13 +802,21 @@ fn import_with<S: Store + ?Sized>(
         step()?;
     }
     crate::testrun::apply_rows(store, &test_rows, &now).map_err(BundleError::Store)?;
+    // The reruns run at an instant after every version this bundle recorded (the store's recording clock,
+    // read after the writes): a test at the clock's now would read before them (patch 0.6.1 item 2b).
+    let run_at = store.recording_time(&clock.now());
     let rebound: Vec<String> = binds.iter().map(|(n, _)| (*n).clone()).collect();
-    crate::testrun::rerun_readers(store, &rebound, &now).map_err(BundleError::Store)?;
+    crate::testrun::rerun_readers(store, &rebound, &run_at).map_err(BundleError::Store)?;
     // The stored functions' tests read the cells this bundle writes, and the names it rebinds (F2).
     let rebound: BTreeSet<String> = rebound.into_iter().collect();
-    let written_cells: Vec<(String, String)> =
-        receipts.iter().map(|(_, r)| (r.cell().function_name(), r.cell().id())).collect();
-    crate::testrun::rerun_stored_tests(store, &rebound, &written_cells, &now).map_err(BundleError::Store)?;
+    // Only the receipts this bundle recorded a version of: a receipt already stored is a no-op (its tests keep
+    // their results and their `last_run_at`).
+    let written_cells: Vec<(String, String)> = receipts
+        .iter()
+        .filter(|(_, r)| new_versions.iter().any(|(id, _, h)| *id == r.cell().id() && *h == r.hash()))
+        .map(|(_, r)| (r.cell().function_name(), r.cell().id()))
+        .collect();
+    crate::testrun::rerun_stored_tests(store, &rebound, &written_cells, &run_at).map_err(BundleError::Store)?;
     // The publisher's catalogue (R5), signed by this bundle's key; then the values of the cells (R3).
     for (d, hash) in &catalog_entries {
         let entry = d.entry(hash.clone(), datumesh_store::CatalogSource::Publisher, Some(key_id.clone()));

@@ -1162,6 +1162,22 @@ pub struct RowWrite {
 /// whose result changed, and the branch counts when they changed, and the name of each row (set once).
 /// The rows of a hash are read once. Returns how many rows changed.
 pub fn apply_rows<S: Store + ?Sized>(store: &S, rows: &[RowWrite], run_at: &str) -> Result<usize, String> {
+    apply_rows_with(store, rows, run_at, false)
+}
+
+/// As [`apply_rows`] for the rows of a rerun of cells a publish or a bundle newly recorded (CONTRACT-patch-0.6.1
+/// item 2b): a row whose result did not change is still recorded at `run_at`, so its `last_run_at` is the
+/// rerun's instant. Not counted as changed.
+pub(crate) fn apply_reruns<S: Store + ?Sized>(store: &S, rows: &[RowWrite], run_at: &str) -> Result<usize, String> {
+    apply_rows_with(store, rows, run_at, true)
+}
+
+fn apply_rows_with<S: Store + ?Sized>(
+    store: &S,
+    rows: &[RowWrite],
+    run_at: &str,
+    touch: bool,
+) -> Result<usize, String> {
     let mut changed = 0;
     let mut by_hash: BTreeMap<&str, Vec<&RowWrite>> = BTreeMap::new();
     for r in rows {
@@ -1192,6 +1208,10 @@ pub fn apply_rows<S: Store + ?Sized>(store: &S, rows: &[RowWrite], run_at: &str)
                             .record_function_test(hash, &r.case, run_at, r.result, &r.detail)
                             .map_err(|e| e.to_string())?;
                         changed += 1;
+                    } else if touch {
+                        store
+                            .record_function_test(hash, &r.case, run_at, r.result, &r.detail)
+                            .map_err(|e| e.to_string())?;
                     }
                 }
             }
@@ -1262,6 +1282,55 @@ pub fn rerun_readers<S: Store + ?Sized>(store: &S, names: &[String], run_at: &st
     Ok(reached)
 }
 
+/// Reruns every held test of the function `name` at `run_at` (the operator's `rerun-tests`), and writes the
+/// rows whose result changed. `name` must be bound. Returns the number of tests run and the rows changed.
+pub fn rerun_name<S: Store + ?Sized>(store: &S, name: &str, run_at: &str) -> Result<(usize, usize), String> {
+    let hash =
+        store.resolve_name(name, run_at).map_err(|e| e.to_string())?.ok_or_else(|| format!("{name} is not bound"))?;
+    let held = held_of_name(store, &hash, name, run_at)?;
+    let overlay = Overlay::default();
+    let b = Run::new(store, &overlay, run_at).built(name, &hash).map_err(|e| format!("{name}: {}", e.0))?;
+    let ran: Vec<(TestSpec, Ran)> =
+        held.iter().map(|(_, s, _)| (s.clone(), run_test(store, &overlay, run_at, s))).collect();
+    let runs: Vec<&Ran> = ran.iter().map(|(_, r)| r).collect();
+    let (branches, covered) = match &b.compiled {
+        Some(c) => {
+            let cov = coverage_of(c, &b.function.signature, &runs);
+            (cov.branches, cov.covered)
+        }
+        None => (0, 0),
+    };
+    // Only the rows whose result (or detail) differs from the held one are written: an unchanged test
+    // writes nothing, so a second run is a no-op and `changed` counts exactly those rows.
+    let rows: Vec<RowWrite> = ran
+        .iter()
+        .zip(held.iter())
+        .filter_map(|((s, r), (h, _, _))| {
+            let (result, detail) = result_of(s, r);
+            // An empty detail is no detail (the store may hold it as "").
+            let held_detail = h.last_detail.as_deref().filter(|d| !d.is_empty());
+            let same = h.last_result.as_deref() == Some(result)
+                && held_detail == Some(detail.as_str()).filter(|d| !d.is_empty());
+            (!same).then(|| RowWrite {
+                fn_hash: hash.clone(),
+                case: s.case.clone(),
+                jcs: s.jcs.clone(),
+                signed_by: String::new(),
+                result,
+                detail,
+                branches_total: branches,
+                branches_covered: covered,
+                fn_name: name.to_string(),
+            })
+        })
+        .collect();
+    if rows.is_empty() {
+        return Ok((ran.len(), 0));
+    }
+    apply_rows(store, &rows, run_at)?;
+    Ok((ran.len(), rows.len()))
+}
+
 /// Reruns the stored functions' tests that read what a file or bundle wrote (CONTRACT-build2-part5 F2,
 /// CONTRACT-0.4.9 H6). `rebound` are the names it rebinds: every test of such a name is rerun. `written`
 /// are the (function name, cell id) of the cells it wrote: only the tests whose call reads one of those
@@ -1310,7 +1379,7 @@ pub(crate) fn rerun_stored_tests<S: Store + ?Sized>(
                 }
             })
             .collect();
-        changed += apply_rows(store, &rows, run_at)?;
+        changed += apply_reruns(store, &rows, run_at)?;
     }
     Ok(changed)
 }

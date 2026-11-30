@@ -47,6 +47,11 @@
 //!                                page /catalog/rule. Takes no flag; prints one JCS line `{"cells":N,"subjects":M}`
 //!                                (a rerun over an unchanged catalogue has cells 0). The one run that writes under
 //!                                <host>/catalog
+//! datumesh-mesh rerun-tests <function name>
+//!                                reruns every held test of the stored function bound to the name, at the
+//!                                clock now (after every version the store has recorded), and writes a row
+//!                                only when its result changed; prints one JCS line
+//!                                `{"changed":N,"tests":M}`. An unbound name fails (exit 1) and is named
 //! datumesh-mesh import-signed <bundle.json>
 //!                                a bundle 1 (`datumesh_http::bundle`, docs/bundle-1.md): its
 //!                                descriptors, names and receipts, checked and written when every
@@ -129,6 +134,13 @@ fn main() {
                 p.blob_bytes, p.blobs, p.cells, p.classes, p.descriptors, p.functions, p.receipts, t.elapsed().as_secs_f64(), p.versions
             );
         }
+        Some("rerun-tests") => {
+            let name = args.get(1).unwrap_or_else(|| fail("rerun-tests <function name>"));
+            let s = store(2);
+            let (tests, changed) =
+                datumesh_http::publish::rerun_tests(&s, name, &SystemClock).unwrap_or_else(|e| fail(e));
+            println!(r#"{{"changed":{changed},"tests":{tests}}}"#);
+        }
         Some("catalog-build") => {
             let host = std::env::var("DATUMESH_HOST").unwrap_or_else(|_| fail("DATUMESH_HOST is not set"));
             let key_file = std::env::var("DATUMESH_KEY_FILE").unwrap_or_else(|_| fail("DATUMESH_KEY_FILE is not set"));
@@ -189,7 +201,7 @@ fn main() {
             println!("{}", datumesh_http::openapi().to_pretty_json().unwrap_or_default());
         }
         Some(other) => fail(format!(
-            "unknown command {other} (serve, migrate, keygen, declare, validate, apikey, publish-stored, catalog-build, import-signed, import-vectors, openapi, health)"
+            "unknown command {other} (serve, migrate, keygen, declare, validate, apikey, publish-stored, rerun-tests, catalog-build, import-signed, import-vectors, openapi, health)"
         )),
     }
 }

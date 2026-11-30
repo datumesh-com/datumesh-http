@@ -1796,6 +1796,15 @@ pub fn publish_stored_in<S: Store + ?Sized>(
     publish_stored_with(store, key, host, owned, path, &PublishOptions::system())
 }
 
+/// The operator's `datumesh-mesh rerun-tests`: reruns every held test of the stored function `name` (bound
+/// to a hash) at the clock's now, read after the store's recorded versions (`recording_time`), and writes
+/// a row only where its result changed. Returns the tests run and the rows changed. An unbound name is an
+/// error that names it.
+pub fn rerun_tests<S: Store + ?Sized>(store: &S, name: &str, clock: &dyn Clock) -> Result<(usize, usize), String> {
+    let run_at = store.recording_time(&clock.now());
+    crate::testrun::rerun_name(store, name, &run_at)
+}
+
 /// As [`publish_stored_in`], with the run's clock and backfill (CONTRACT-1.8b H1, rule A). The
 /// cells are written in file order on one lane, as in 0.3.2 (CONTRACT-perf H2).
 ///
@@ -2135,11 +2144,29 @@ fn planned_lines<S: Store + ?Sized>(
             _ => None,
         })
         .collect();
-    testrun::rerun_readers(store, &rebound, &now).map_err(|e| PublishError::at(0, format!("tests: {e}")))?;
+    // The reruns run at an instant after every version this file recorded: a version is recorded at the
+    // greater of its tx and the store's recording clock, read after the writes (`recording_time`), so a
+    // test at the publish's own `now` (the cells' tx) would read before them (patch 0.6.1 item 2b).
+    let run_at = store.recording_time(&opts.clock.now());
+    testrun::rerun_readers(store, &rebound, &run_at).map_err(|e| PublishError::at(0, format!("tests: {e}")))?;
     // The stored functions' tests read the cells this file writes, and the names it rebinds.
     let rebound: BTreeSet<String> = rebound.into_iter().collect();
-    let written_cells: Vec<(String, String)> = overlay.cells.iter().map(|c| (c.name.clone(), c.id.clone())).collect();
-    testrun::rerun_stored_tests(store, &rebound, &written_cells, &now)
+    // Only the cells this run recorded a version of: a receipt already stored writes nothing, and its tests
+    // keep their results and their `last_run_at` (a re-run of the same file writes nothing, B5).
+    let recorded: BTreeSet<&str> = ops
+        .iter()
+        .filter_map(|op| match op {
+            Op::Cell { id, version: true, .. } => Some(id.as_str()),
+            _ => None,
+        })
+        .collect();
+    let written_cells: Vec<(String, String)> = overlay
+        .cells
+        .iter()
+        .filter(|c| recorded.contains(c.id.as_str()))
+        .map(|c| (c.name.clone(), c.id.clone()))
+        .collect();
+    testrun::rerun_stored_tests(store, &rebound, &written_cells, &run_at)
         .map_err(|e| PublishError::at(0, format!("tests: {e}")))?;
     if let Some(log) = &opts.backfill {
         if out.functions + out.classes + out.versions > 0 {

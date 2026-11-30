@@ -32,6 +32,13 @@ Additive; no stored row changes. Requires datumesh-store 0.7.3 (migrations 20 an
   100,000 entries; the cache is cleared when full); within one calculation the members of a slice are read once, and the
   fuel is still charged on every read. The answers, their lineage and receipts are unchanged; a missing receipt is still an
   `E_EVAL_UNAVAILABLE` store error.
+- **A publish or bundle reruns its stored tests after the versions it recorded (CONTRACT-patch-0.6.1 item 2b).** The tests
+  of the stored functions it rebinds or whose cells it wrote run at the store's recording time, read after its writes, not
+  at the publish's own clock. A test of a cell the publish wrote no longer reads `is not stored at` its own tx (a false
+  counterexample); `last_run_at` is that later instant. The check before writing is unchanged.
+- **`datumesh-mesh rerun-tests <function name>` reruns a stored function's tests (CONTRACT-patch-0.6.1 item 2b).** It reruns
+  every held test of the function bound to the name, at the clock now, and writes a row only where its result changed. It
+  prints one JSON line with `changed` and `tests`. An unbound name fails and is named.
 
 ## 0.6.0
 
