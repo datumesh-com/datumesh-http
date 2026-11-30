@@ -110,12 +110,12 @@ fn a_publish_stored_reruns_its_tests_after_the_versions_it_recorded() {
     let rows = fx.rows();
     assert_eq!(rows.len(), 1, "{rows:?}");
     let r = &rows[0];
-    assert_eq!(r.last_result.as_deref(), Some("pass"), "a stored cell the publish wrote is a false counterexample: {r:?}");
-    let recorded = bl(|| {
-        let s = fx.db.store(2);
-        let v = s.versions_of_function_for_test(F);
-        v
-    });
+    assert_eq!(
+        r.last_result.as_deref(),
+        Some("pass"),
+        "a stored cell the publish wrote is a false counterexample: {r:?}"
+    );
+    let recorded = bl(|| fx.db.store(2).versions_of_function_for_test(F));
     let at = r.last_run_at.clone().expect("the test ran");
     assert!(at >= recorded, "the test ran at {at}, before the version was recorded at {recorded}");
 }
@@ -128,7 +128,8 @@ fn a_publish_on_a_store_that_records_later_reruns_its_tests_after_the_record() {
     let key = key_for(HOST);
     let later = plus(NOW, 1_000);
     let clock: datumesh_store::RecordingClock = Arc::new(move || later.clone());
-    let store: PgStore = PgStore::connect_with(&db.url(), PoolOptions::new().max_size(4).recording_clock(clock)).unwrap();
+    let store: PgStore =
+        PgStore::connect_with(&db.url(), PoolOptions::new().max_size(4).recording_clock(clock)).unwrap();
     let doc = datumesh_http::keydoc::with_key(HOST, None, &key, KEY_FROM).unwrap();
     bl(|| store.put_namespace(HOST, &doc, KEY_FROM).unwrap());
     let dir = std::env::temp_dir().join(format!("p061-stored-tests-lib-{}-{}", std::process::id(), db.name));
@@ -152,8 +153,12 @@ fn a_publish_on_a_store_that_records_later_reruns_its_tests_after_the_record() {
 fn rerun_tests_repairs_a_false_counterexample_and_then_changes_nothing() {
     let fx = Fx::new("repair");
     fx.mesh(&["publish-stored", fx.file.to_str().unwrap()]);
+    // The state the bug left on production, made as the store keeps it: the row and its function's counts
+    // (function_test_counts is kept by the store in the transaction of each write, not by a trigger).
     fx.sql(&format!(
-        "UPDATE function_tests SET last_result = 'error', last_detail = '{CALL} is not stored at {NOW}' WHERE last_result IS NOT NULL",
+        "UPDATE function_tests SET last_result = 'error', last_detail = '{CALL} is not stored at {NOW}' \
+         WHERE last_result = 'pass'; \
+         UPDATE function_test_counts SET error = error + pass, pass = 0 WHERE pass > 0",
         CALL = CALL.replace('\'', "''")
     ));
     assert_eq!(fx.rows()[0].last_result.as_deref(), Some("error"));
