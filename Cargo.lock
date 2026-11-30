@@ -513,9 +513,9 @@ dependencies = [
 
 [[package]]
 name = "datumesh-store"
-version = "0.7.2"
+version = "0.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "04753580eb988c37c19807a88cbeb64db30df29800cdad41b3cf152d2cccdfe6"
+checksum = "75e494c1245cd43290c229081d6bb07464ddccf55c89a4c750d74f06471bf6a8"
 dependencies = [
  "datumesh-core",
  "postgres",
