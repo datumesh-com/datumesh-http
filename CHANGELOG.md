@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.6.3
+
+Additive; no stored row changes. No change to the protocol answers, and the JSON `/slice` is unchanged. Replaces 0.6.2,
+which was never deployed: its key check cost 507 ms of database time on every `/x/interval` call (the not-held probe
+read a whole function's slice), and about 15 s on a misspelled key (`held` read every member).
+
+- **The key check runs only when the answer has no members.** A call that answers rows makes the one member read it made
+  in 0.6.1, on `/x/interval` (every form) and on the CSV and Arrow `/slice`. A misspelled bound key still answers
+  `404 E_KEY_NOT_HELD` with the same body.
+- **`held` comes from the asked range.** It lists the distinct values of the key among the members in the interval's
+  `from`..`to` (or the `/slice` date), in key order, at most 64. Only when that range has no member, `held` is read from
+  the first 10,000 members of the function in key order, so `/slice` with `date=*` is bounded the same way. `held` is
+  the values seen, not a promise of all of them.
+- Wrong parameter names keep their 400s. No store change and no new dependency.
+
 ## 0.6.2
 
 Additive; no stored row changes. No change to the protocol answers.
