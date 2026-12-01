@@ -1312,12 +1312,8 @@ pub(crate) fn interval(inner: &Inner, function: &str, query: &str, inm: Option<&
         };
         let range = |_k: &str| slice_of(&b, page, &Span::Days(&from, &to));
         let whole = || slice_of(&b, page, &Span::All);
-        let probes = crate::slice::KeyProbes {
-            one: &one,
-            range: &range,
-            range_max: crate::slice::HELD_SCAN,
-            whole: &whole,
-        };
+        let probes =
+            crate::slice::KeyProbes { one: &one, range: &range, range_max: crate::slice::HELD_SCAN, whole: &whole };
         match crate::slice::not_held(store, &now, &keys, &probes) {
             Ok(Some(nh)) => {
                 return Out {
