@@ -192,11 +192,14 @@ async fn g_interval_in_json_csv_and_arrow_with_a_key_value_that_has_no_member_an
     let r = fetch(&m, &interval(PY, "tenor=10Y&from=2026-03-01&to=2026-03-31&format=csv"), &[]).await;
     assert_eq!(r.status, 200, "{}", r.text());
     assert_eq!(csv_lines(&r).len(), 3, "the control: a header and two rows: {}", r.text());
+    // Since 0.6.3 an interval's `held` comes from the asked range (CONTRACT-docs-fixes-item4, "after the 0.6.2
+    // rehearsal"): March 2026 holds 10Y, 1Y and 2Y; 30Y (2025-06-02 only) is outside it.
+    let held_in_march: Vec<String> = ["10Y", "1Y", "2Y"].iter().map(|s| s.to_string()).collect();
     for (written, read) in SPELLINGS {
         for form in ["", "&format=json", "&format=csv", "&format=arrow"] {
             let path = interval(PY, &format!("tenor={written}&from=2026-03-01&to=2026-03-31{form}"));
             let r = fetch(&m, &path, &[]).await;
-            assert_not_held(&r, &path, "tenor", read, &held_py());
+            assert_not_held(&r, &path, "tenor", read, &held_in_march);
         }
     }
 }
