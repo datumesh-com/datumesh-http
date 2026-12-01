@@ -487,8 +487,7 @@ pub(crate) struct KeyProbes<'a> {
     pub(crate) one: &'a dyn Fn(&str, &str) -> Option<Slice>,
     /// The slice with the key open over the asked range (the request's own arguments otherwise).
     pub(crate) range: &'a dyn Fn(&str) -> Option<Slice>,
-    /// The members the range read takes at most: the held values of the asked range, all of them unless the range
-    /// is the whole function (then [`HELD_SCAN`]).
+    /// The members the range read takes at most ([`HELD_SCAN`] on every route).
     pub(crate) range_max: usize,
     /// The slice with every argument open: read at most [`HELD_SCAN`] members when the range has none.
     pub(crate) whole: &'a dyn Fn() -> Option<Slice>,
