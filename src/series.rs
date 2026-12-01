@@ -1280,6 +1280,8 @@ pub(crate) fn interval(inner: &Inner, function: &str, query: &str, inm: Option<&
     };
     // The keys: bound ones join the series' fixed arguments for this read; `*` leaves a key open.
     let mut p2 = page.clone();
+    // The bound string keys: each must have a member at some date (E_KEY_NOT_HELD, checked below).
+    let mut keys: Vec<(String, String)> = Vec::new();
     for (k, v) in &params {
         if *k == page.date_arg || !b.types.contains_key(k) {
             return interval_bad("E_PARSE_URI");
@@ -1290,10 +1292,37 @@ pub(crate) fn interval(inner: &Inner, function: &str, query: &str, inm: Option<&
             }
         } else if v != "*" {
             p2.fixed.insert(k.clone(), v.clone());
+            if b.types.get(k).map(String::as_str) == Some("string") {
+                keys.push((k.clone(), v.clone()));
+            }
         }
     }
     let Some(slice) = slice_of(&b, &p2, &Span::Days(&from, &to)) else { return interval_bad("E_PARSE_URI") };
     let store: &dyn Store = &*inner.store;
+    if !keys.is_empty() {
+        // Every form: a key value no member has at any date answers 404 `E_KEY_NOT_HELD` (the held values listed).
+        let probe = |kv: Option<(&str, &str)>| {
+            let mut q = page.clone();
+            if let Some((k, x)) = kv {
+                q.fixed.insert(k.to_string(), x.to_string());
+            }
+            slice_of(&b, &q, &Span::All)
+        };
+        match crate::slice::not_held(store, &now, &keys, &probe) {
+            Ok(Some(nh)) => {
+                return Out {
+                    status: 404,
+                    body: nh.body(),
+                    content_type: JSON_TYPE,
+                    cache: "no-store".into(),
+                    etag: None,
+                    retry_after: None,
+                }
+            }
+            Ok(None) => {}
+            Err(_) => return interval_error(503, "error", Some("E_EVAL_UNAVAILABLE"), "no-store"),
+        }
+    }
     // At most `slice_max + 1` members are read: one more than the answer holds, to know it is cut (H5).
     let Ok(mut members) = store.slice_page(&slice, &now, None, inner.config.slice_max + 1) else {
         return interval_error(503, "error", Some("E_EVAL_UNAVAILABLE"), "no-store");

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.6.2
+
+Additive; no stored row changes. No change to the protocol answers.
+
+- **The function page explains its open counterexamples (CONTRACT-docs-fixes-item4 f).** When a function has an open
+  counterexample, `/fn/<name>` says beside the counterexamples line what one is (the mesh's own test of the function
+  failing), lists each open one's detail and when it was last run, and says it clears when the cells are republished
+  (the tests rerun), or with `datumesh-mesh rerun-tests <name>`. The JSON form gives each of the mesh's own open
+  counterexamples its `detail` and `last_run_at`. With none, the page is as before.
+- **A key value with no member answers `E_KEY_NOT_HELD` on the CSV and Arrow forms (CONTRACT-docs-fixes-item4 g).** A bound
+  string key whose value no member of the function has at any date answers `404` with `application/json`:
+  `{"outcome":"not_covered","error":"E_KEY_NOT_HELD","arg","value","held"}`, `held` the first 64 distinct values of the key
+  in key order. This covers `/slice` in CSV and Arrow and every form of `/x/interval`. The JSON `/slice` stays an empty
+  slice (spec 5.6), and a real key with no member in the asked range stays `200` and empty.
+
 ## 0.6.1
 
 Additive; no stored row changes. Requires datumesh-store 0.7.3 (migrations 20 and 16: the change marker, applied at start).

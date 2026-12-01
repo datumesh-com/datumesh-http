@@ -18,14 +18,14 @@
 //! (UTF-8: lexical forms, so no number is rounded), schema metadata `slice_id`, `asof`,
 //! `function`. The whole slice (up to the configured bound) in one stream.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use arrow_array::{ArrayRef, RecordBatch, StringArray};
 use arrow_schema::{DataType, Field, Schema};
 use datumesh_core::json::{self, Value};
 use datumesh_core::{lexical, Arg, ErrorCode, Scalar, Slice};
-use datumesh_store::SliceValue;
+use datumesh_store::{SliceValue, Store};
 
 use crate::call::Target;
 use crate::envelope::{self, Bytes, Cache, Reply};
@@ -336,6 +336,30 @@ impl Inner {
                 return Reply { status: 200, body, content_type, cache, canonical: None, retry_after: None };
             }
         }
+        // The CSV and Arrow forms (mesh conveniences): a bound string key whose value no member has at any date answers
+        // `E_KEY_NOT_HELD`, 404 with the held values. The JSON slice (5.6) stays an empty slice.
+        if q.form != Form::Json && !slice.is_version_slice() {
+            let keys: Vec<(String, String)> = target
+                .cell
+                .args
+                .iter()
+                .filter_map(|(k, a)| match a {
+                    Arg::Value(v) if v.ty().as_str() == "string" => Some((k.clone(), v.lexical().to_string())),
+                    _ => None,
+                })
+                .collect();
+            if !keys.is_empty() {
+                let probe = |kv: Option<(&str, &str)>| probe_slice(&target, kv);
+                match not_held(&*self.store, &a, &keys, &probe) {
+                    Ok(Some(nh)) => return Reply::json(404, nh.body(), cache),
+                    Ok(None) => {}
+                    Err(e) => {
+                        tracing::warn!(target: "datumesh_http", error = %e, "key check");
+                        return envelope::error_reply(ErrorCode::InputUnavailable);
+                    }
+                }
+            }
+        }
         if q.form == Form::Csv {
             // One row a member, in key order: its key arguments, its value and its tx. At most `limit` rows, else the
             // whole slice up to the bound; with a `limit` and more members, a `Link` to the next page (H2).
@@ -429,6 +453,119 @@ impl Inner {
         let answer = datumesh_core::Answer::page(datumesh_core::SlicePage::new(slice, page, next));
         crate::envelope::answer_reply(&crate::envelope::with_fn_hash(answer, Some(&fn_hash)), cache)
     }
+}
+
+/// The most distinct values an `E_KEY_NOT_HELD` answer lists.
+pub(crate) const HELD_SHOWN: usize = 64;
+/// The members one page of the held-values scan reads.
+const HELD_PAGE: usize = 1_000;
+
+/// A bound string key whose value no member of the function has at any date: the `E_KEY_NOT_HELD` answer.
+pub(crate) struct NotHeld {
+    pub(crate) arg: String,
+    pub(crate) value: String,
+    /// Up to [`HELD_SHOWN`] distinct values of the key that the function holds, in key order.
+    pub(crate) held: Vec<String>,
+}
+
+impl NotHeld {
+    /// The JSON body: `outcome`, `error`, `arg`, `value` and `held`, in that order.
+    pub(crate) fn body(&self) -> Vec<u8> {
+        let q = |t: &str| String::from_utf8(Value::String(t.to_string()).to_jcs()).unwrap_or_default();
+        let held: Vec<String> = self.held.iter().map(|h| q(h)).collect();
+        format!(
+            "{{\"outcome\":\"not_covered\",\"error\":\"E_KEY_NOT_HELD\",\"arg\":{},\"value\":{},\"held\":[{}]}}",
+            q(&self.arg),
+            q(&self.value),
+            held.join(",")
+        )
+        .into_bytes()
+    }
+}
+
+/// The slice probe of [`not_held`]: the slice with one key bound to a value (`Some`), or with every key open (`None`).
+pub(crate) type KeyProbe<'a> = dyn Fn(Option<(&str, &str)>) -> Option<Slice> + 'a;
+
+/// The first of `keys` (name and given value, in name order) with no member at any date, if there is one. Per key:
+/// one member read with that key bound and the rest open (`probe(Some((key, value)))`); a key with none is then
+/// given its held values, read over every member of the function (`probe(None)`, every argument open).
+pub(crate) fn not_held(
+    store: &dyn Store,
+    asof: &str,
+    keys: &[(String, String)],
+    probe: &KeyProbe<'_>,
+) -> Result<Option<NotHeld>, String> {
+    for (key, value) in keys {
+        let one = probe(Some((key, value))).ok_or("the probe slice does not build")?;
+        if !store.slice_page(&one, asof, None, 1).map_err(|e| e.to_string())?.is_empty() {
+            continue;
+        }
+        let all = probe(None).ok_or("the scan slice does not build")?;
+        let held = held_values(store, &all, asof, key)?;
+        return Ok(Some(NotHeld { arg: key.clone(), value: value.clone(), held }));
+    }
+    Ok(None)
+}
+
+/// The distinct values of `key` over the members of `slice`, the first [`HELD_SHOWN`] in key order. The members are
+/// read a page at a time; values past the first [`HELD_SHOWN`] are dropped as they are read.
+fn held_values(store: &dyn Store, slice: &Slice, asof: &str, key: &str) -> Result<Vec<String>, String> {
+    let mut held: BTreeSet<String> = BTreeSet::new();
+    let mut after: Option<Vec<u8>> = None;
+    loop {
+        let page = store.slice_page(slice, asof, after.as_deref(), HELD_PAGE).map_err(|e| e.to_string())?;
+        for m in &page {
+            if let Some(v) = m.cell.args.get(key).and_then(Arg::scalar) {
+                held.insert(v.lexical().to_string());
+            }
+        }
+        while held.len() > HELD_SHOWN {
+            held.pop_last();
+        }
+        match page.last() {
+            Some(last) if page.len() == HELD_PAGE => after = Some(member_sort_key(last)),
+            _ => break,
+        }
+    }
+    Ok(held.into_iter().collect())
+}
+
+/// The sort key (SPEC 15.13, as the store orders its slice pages) of a member: its arguments in name order.
+fn member_sort_key(m: &SliceValue) -> Vec<u8> {
+    let parts: Vec<(&str, &str, &str)> = m
+        .cell
+        .args
+        .iter()
+        .filter_map(|(name, a)| {
+            let v = a.scalar()?;
+            Some((name.as_str(), v.ty().as_str(), v.lexical()))
+        })
+        .collect();
+    datumesh_store::sort_key(&parts)
+}
+
+/// The slice of a target's function with the key `kv` bound (a string) and every other argument open; `None` opens
+/// every argument.
+fn probe_slice(target: &Target, kv: Option<(&str, &str)>) -> Option<Slice> {
+    let args: Vec<(String, Value)> = target
+        .cell
+        .args
+        .keys()
+        .map(|name| {
+            let v = match kv {
+                Some((k, x)) if k == name => Value::Object(vec![
+                    ("type".to_string(), Value::String("string".to_string())),
+                    ("value".to_string(), Value::String(x.to_string())),
+                ]),
+                _ => Value::String("*".to_string()),
+            };
+            (name.clone(), v)
+        })
+        .collect();
+    let Value::Object(members) = target.cell.to_value() else { return None };
+    let members: Vec<(String, Value)> =
+        members.into_iter().map(|(k, v)| if k == "args" { (k, Value::Object(args.clone())) } else { (k, v) }).collect();
+    Slice::from_value(&Value::Object(members)).ok()
 }
 
 pub(crate) fn arrow_stream(

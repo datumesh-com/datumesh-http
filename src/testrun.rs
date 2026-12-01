@@ -1413,6 +1413,10 @@ pub struct Counterexample {
     pub signer: String,
     /// The case id (16 lowercase hex digits).
     pub case: String,
+    /// The stored detail of the failing or erroring run, for this mesh's own tests (none for a foreign cell).
+    pub detail: Option<String>,
+    /// When the test was last run, for this mesh's own tests (none for a foreign cell).
+    pub last_run_at: Option<String>,
 }
 
 /// The open counterexamples of a function, bounded (CONTRACT-round-0.7-P HP5): the stored failing and
@@ -1462,14 +1466,24 @@ pub(crate) fn counterexamples<S: Store + ?Sized>(
         if unnamed {
             scan_rows(store, hash, name, true, now, 1_000, |row, _| {
                 if matches!(row.last_result.as_deref(), Some("fail") | Some("error")) {
-                    stored_list.push(Counterexample { signer: host.to_string(), case: row.case.clone() });
+                    stored_list.push(Counterexample {
+                        signer: host.to_string(),
+                        case: row.case.clone(),
+                        detail: row.last_detail.clone(),
+                        last_run_at: row.last_run_at.clone(),
+                    });
                 }
                 stored_list.len() < COUNTEREXAMPLES_SHOWN
             })?;
         } else {
             let rows =
                 store.function_tests_failing(hash, Some(name), COUNTEREXAMPLES_SHOWN).map_err(|e| e.to_string())?;
-            stored_list.extend(rows.into_iter().map(|t| Counterexample { signer: host.to_string(), case: t.case }));
+            stored_list.extend(rows.into_iter().map(|t| Counterexample {
+                signer: host.to_string(),
+                case: t.case,
+                detail: t.last_detail,
+                last_run_at: t.last_run_at,
+            }));
         }
     }
     let (foreign, foreign_more) = foreign_counterexamples(store, name, hash)?;
@@ -1497,7 +1511,12 @@ pub(crate) fn foreign_counterexamples<S: Store + ?Sized>(
             }
         }
         let Some(Arg::Value(case)) = r.cell().args.get("case") else { continue };
-        out.push(Counterexample { signer: r.cell().ns.clone(), case: case.lexical().to_string() });
+        out.push(Counterexample {
+            signer: r.cell().ns.clone(),
+            case: case.lexical().to_string(),
+            detail: None,
+            last_run_at: None,
+        });
     }
     Ok((out, more))
 }

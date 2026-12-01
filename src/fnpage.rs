@@ -209,8 +209,20 @@ pub(crate) fn data(inner: &Inner, name: &str) -> Option<Value> {
         );
     let number = counterexamples.number();
     let more = counterexamples.foreign_more;
-    let open: Vec<Value> =
-        counterexamples.listed().map(|c| obj(vec![("signer", s(&c.signer)), ("case", s(&c.case))])).collect();
+    // Each open one: its signer and case; the mesh's own also its stored detail and the time it was last run.
+    let open: Vec<Value> = counterexamples
+        .listed()
+        .map(|c| {
+            let mut members = vec![("signer", s(&c.signer)), ("case", s(&c.case))];
+            if let Some(d) = &c.detail {
+                members.push(("detail", s(d)));
+            }
+            if let Some(at) = &c.last_run_at {
+                members.push(("last_run_at", s(at)));
+            }
+            obj(members)
+        })
+        .collect();
     // Each case with its last result (`pass`, `fail`, `error`; null before its first run), the first 100.
     let held = testrun::rows_page(store, &fn_hash, name, unnamed, &now, CASES_SHOWN).unwrap_or_default();
     let cases: Vec<Value> = held
@@ -499,13 +511,26 @@ fn render(d: &Value, unnamed: bool, listed_note: &str) -> String {
             "<p>The counts include tests of other functions of the same signature (their tests are being named).</p>\n",
         );
     }
-    h.push_str("<h3>Counterexamples</h3>\n<ul>\n");
+    h.push_str("<h3>Counterexamples</h3>\n");
+    if n("counterexamples") > 0 {
+        h.push_str(&format!(
+            "<p>A counterexample is the mesh's own test of this function failing (or erroring) that has not yet passed: \
+             an open counterexample. Each is listed below with its detail and the time it was last run. It clears when \
+             the cells are republished, which reruns the tests; an operator can also rerun them with \
+             <code>datumesh-mesh rerun-tests {}</code>.</p>\n",
+            esc(name)
+        ));
+    }
+    h.push_str("<ul>\n");
     if let Value::Array(open) = get(t, "open_counterexamples") {
         for c in open {
+            let at = get(c, "last_run_at").as_str().map(|at| format!(", last run {}", esc(at))).unwrap_or_default();
+            let detail = get(c, "detail").as_str().map(|d| format!(": {}{at}", esc(d))).unwrap_or(at.clone());
             h.push_str(&format!(
-                "<li>open counterexample from {}: case <code>{}</code></li>\n",
+                "<li>open counterexample from {}: case <code>{}</code>{}</li>\n",
                 esc(get(c, "signer").as_str().unwrap_or("")),
-                esc(get(c, "case").as_str().unwrap_or(""))
+                esc(get(c, "case").as_str().unwrap_or("")),
+                detail
             ));
         }
     }
