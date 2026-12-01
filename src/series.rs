@@ -1310,8 +1310,8 @@ pub(crate) fn interval(inner: &Inner, function: &str, query: &str, inm: Option<&
             q.fixed.insert(k.to_string(), x.to_string());
             slice_of(&b, &q, &Span::All)
         };
-        let range = |_k: &str| slice_of(&b, &page, &Span::Days(&from, &to));
-        let whole = || slice_of(&b, &page, &Span::All);
+        let range = |_k: &str| slice_of(&b, page, &Span::Days(&from, &to));
+        let whole = || slice_of(&b, page, &Span::All);
         let probes = crate::slice::KeyProbes { one: &one, range: &range, range_max: usize::MAX, whole: &whole };
         match crate::slice::not_held(store, &now, &keys, &probes) {
             Ok(Some(nh)) => {
