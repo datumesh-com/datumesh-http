@@ -275,7 +275,7 @@ async fn with_no_member_in_the_range_held_comes_from_at_most_10000_members_in_ke
     // the control: the fixture is what the test says (C is held, after 10,000 members in key order)
     let r = w.get(&interval(CODES, "code=C&from=2000-01-01&to=2000-01-31&format=csv")).await;
     assert_eq!((r.status, csv_rows(&r)), (200, 1), "{}", r.text());
-    let r = w.get(&slice(CODES, "date=*&code=A&format=csv")).await;
+    let r = w.get(&slice(CODES, "code=A&date=*&format=csv")).await;
     assert_eq!((r.status, csv_rows(&r)), (200, SCAN - 1), "the 9,999 members of A");
 
     let want = ["A", "B"];
@@ -286,7 +286,7 @@ async fn with_no_member_in_the_range_held_comes_from_at_most_10000_members_in_ke
         assert_not_held(&r, &path, "code", "a", &want);
     }
     for form in ["&format=csv", "&format=arrow"] {
-        let path = slice(CODES, &format!("date=*&code=a{form}"));
+        let path = slice(CODES, &format!("code=a&date=*{form}"));
         let r = w.get(&path).await;
         assert_not_held(&r, &path, "code", "a", &want);
     }
