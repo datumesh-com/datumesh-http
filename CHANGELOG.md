@@ -15,7 +15,9 @@ read a whole function's slice), and about 15 s on a misspelled key (`held` read 
   whole function, so a miss stays cheap over a long interval. `held` is the values seen, not a promise of all of them.
 - Wrong parameter names keep their 400s. No store change and no new dependency.
 
-## 0.6.2
+## 0.6.2 (yanked)
+
+**Yanked on crates.io on 2 Dec 2026; do not use this release or its image** (`ghcr.io/datumesh-com/datumesh-mesh:0.6.2`, `sha256:f5987fc1679f95faecc37aefd2ef43a1d764e91bf5a125ac63e0c461c2ec2f66`). Its key check read a whole function's slice on every `/x/interval` call: 507 ms of database time a call, and about 15 s on a misspelled key. It was never deployed. Use 0.6.3, which fixes this. The tag `v0.6.2` and the image stay, so that nothing that names them breaks.
 
 Additive; no stored row changes. No change to the protocol answers.
 
