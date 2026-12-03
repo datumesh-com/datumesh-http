@@ -158,7 +158,8 @@ async fn a_word_of_a_methods_description_finds_the_class() {
     assert_eq!(s(c, "class_hash"), m.class_hash);
     assert_eq!(s(c, "since"), m.class_tx);
     assert!(matches!(c.get("descriptor"), Some(Value::Object(_))), "the flattened class descriptor");
-    // 0.4.0 (R3): every result also has its `call`, `label`, `match` and `score`.
+    // 0.4.0 (R3): every result also has its `call`, `label`, `match` and `score`; since 0.6.4 (spec 9.6, "a publisher
+    // needs its fn") every result with a `publisher` also has `fn`, equal to `name`.
     assert_eq!(
         keys_of(c),
         [
@@ -166,6 +167,7 @@ async fn a_word_of_a_methods_description_finds_the_class() {
             "class_hash",
             "description",
             "descriptor",
+            "fn",
             "kind",
             "label",
             "match",
@@ -237,6 +239,7 @@ async fn a_method_entry_has_its_class_and_function() {
             "class",
             "description",
             "descriptor",
+            "fn",
             "fn_hash",
             "kind",
             "label",
@@ -270,6 +273,7 @@ async fn a_function_result_is_unchanged_apart_from_kind() {
             "call",
             "description",
             "descriptor",
+            "fn",
             "fn_hash",
             "kind",
             "label",
