@@ -435,7 +435,7 @@ fn result_value(ctx: &Ctx, lk: &mut Lookup, name: &str, mt: &str, score: f64) ->
 
 /// The result of a listed function: its description and where it is served, with no cell and no slice of this mesh.
 fn listed_value(store: &dyn Store, l: &datumesh_store::Listing, mt: &str, score: f64) -> Value {
-    let last_seen = store.listed_host(&l.host).ok().flatten().and_then(|r| r.last_seen).unwrap_or_default();
+    let last_seen = crate::listing::last_seen_of(store, l);
     let args =
         FunctionDescriptor::from_json(&l.descriptor).map(|d| arg_list(&d.signature.to_value())).unwrap_or_default();
     let mesh = format!("https://{}", l.host);
@@ -834,6 +834,7 @@ fn annotate(inner: &Inner, results: &mut [Value]) {
         let Some(name) = text("name") else { continue };
         let (kind, fn_hash) = (text("kind"), text("fn_hash"));
         let publisher = crate::describe::publisher_of(&name).to_string();
+        members.push(("fn".into(), Value::String(name.clone())));
         members.push(("publisher".into(), Value::String(publisher)));
         // The entry's facets, when it has them (CONTRACT-classes-round C2).
         let entry_kind = match kind.as_deref() {
