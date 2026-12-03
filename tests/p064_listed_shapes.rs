@@ -20,6 +20,11 @@
 //! * `E_LISTED_ELSEWHERE` at `/cell` (a cell and a call), the slice endpoint, a batch item, versions, `/x/versions` and
 //!   `/x/calc`: 404 `not_covered` with exactly `mesh` = `https://source.example` (D126) and `name`, the listed name. **Passes
 //!   on 0.6.3** (it pins that shape; CONTRACT-spec-0.7.1 "Decided 2 Dec" item 1).
+//! * ("Decided 3 Dec: http 0.6.4") every find result, held or listed, names `fn` (equal to `name`) and passes the
+//!   find-result check, `source` aside (items 1, 2); describe of a listed name has no `outcome` (item 3); with no day last
+//!   seen in the host's row, `last_seen` is the day listed (item 4). **Fail on 0.6.3:** no `fn`; `outcome` is there;
+//!   `last_seen` is `""`. An empty listing description (item 4) cannot be stored (the store and both schemas require 1 to
+//!   1024 bytes), so no test makes one.
 
 #[path = "common/catjob.rs"]
 mod catjob;
@@ -37,6 +42,7 @@ use catworld::*;
 use common::readpath::*;
 use common::world::call_path;
 use datumesh_core_071 as core071;
+use datumesh_store::{ListedHost, Store};
 use listing060::*;
 use serde_json::{json, Value};
 
@@ -92,6 +98,7 @@ async fn describe_of_a_listed_name_is_a_spec_0_7_1_function_answer() {
         assert_eq!(v["kind"], "function", "{path}: {t}");
         assert_eq!(v["fn"], bank_rate(), "{path}: {t}");
         assert!(v.get("descriptor").is_none(), "{path}: `descriptor` is a class answer's member (16.8): {t}");
+        assert!(v.get("outcome").is_none(), "{path}: `outcome` is an envelope's member, not a describe answer's: {t}");
         assert_eq!(v["args"], sig["args"], "{path}: args are the descriptor's arguments, all of them: {t}");
         assert_eq!(v["returns"], sig["returns"], "{path}: returns is the descriptor's: {t}");
         // the strict check of spec-0.7.1, against the held descriptor (steps 2, 3 and 6)
@@ -229,4 +236,65 @@ async fn e_listed_elsewhere_has_the_spec_0_7_1_shape_at_every_read() {
             post_json(&m, "/x/calc", serde_json::to_vec(&json!({ "formula": formula })).unwrap()).await;
         assert_listed_envelope(status, &v, &text(&body), &format!("/x/calc {formula}"));
     }
+}
+
+/// Every find result passes core 0.3.15's find-result check (9.6, 16.8; "Decided 3 Dec: http 0.6.4" item 1): a result
+/// carries `publisher`, so it names `fn` (equal to `name`, which stays), the name whose host `publisher` is. Held results
+/// as well as listed ones, in a query's answer and in the empty query's listing. `source` (object or string) is left to the
+/// next spec round (item 2), so it is taken out before the check.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn every_find_result_held_or_listed_passes_the_find_result_check() {
+    let w = listed_world("p064-find-held").await;
+    let (m, _src) = serve_listed(w, &[]).await;
+    assert_eq!(until_built(&m, "/catalog").await.status, 200);
+    let check_all = |v: &Value, what: &str| -> usize {
+        let mut held = 0;
+        for r in results(v) {
+            assert_eq!(r["fn"], r["name"], "{what}: a result names fn, equal to name: {r}");
+            let mut c = r.clone();
+            if let Some(o) = c.as_object_mut() {
+                o.remove("source");
+            }
+            core071::check_find_result(&serde_json::to_vec(&c).unwrap())
+                .unwrap_or_else(|e| panic!("{what}: a spec-0.7.1 client refuses the result: {e}: {r}"));
+            if r.get("listed").is_none() {
+                held += 1;
+            }
+        }
+        held
+    };
+    let v = m.find("bank rate").await;
+    assert!(check_all(&v, "find bank rate") >= 1, "the relay, a held result, is among them: {:?}", names(&v));
+    // the empty query's listing comes from the find thread's build: wait for it
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let listing = loop {
+        let (status, body) = m.raw("/find?q=").await;
+        if status == 200 {
+            break serde_json::from_slice::<Value>(&body).unwrap();
+        }
+        assert!(std::time::Instant::now() < deadline, "the empty query is answered within 30 s: {status}");
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    };
+    assert!(check_all(&listing, "the empty query") >= 1, "{listing}");
+}
+
+/// When the host's row has no day last seen, a listed answer's `last_seen` is the day the name was listed (a date, 3.2),
+/// never `""` ("Decided 3 Dec: http 0.6.4" item 4): in describe and in a find result.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn last_seen_falls_back_to_the_day_listed() {
+    let w = listed_world("p064-last-seen").await;
+    let store = &w.lite.store;
+    store.put_listed_host(&ListedHost { host: SRC.into(), last_seen: None, unreachable_since: None }).unwrap();
+    assert_eq!(store.listed_host(SRC).unwrap().expect("the host's row").last_seen, None, "the row has no last_seen");
+    let listed_at = store.listing(&bank_rate()).unwrap().expect("the listing").listed_at;
+    let day = listed_at[..10].to_string();
+    let (m, _src) = serve_listed(w, &[]).await;
+    let (status, body, v) = get_json(&m, &format!("/describe/{}", bank_rate())).await;
+    let t = text(&body);
+    assert_eq!(status, 200, "{t}");
+    assert_eq!(v["last_seen"], day.as_str(), "describe: last_seen is the day listed ({listed_at}): {t}");
+    assert_eq!(until_built(&m, "/catalog").await.status, 200);
+    let f = m.find("bank rate").await;
+    let r = result(&f, &bank_rate());
+    assert_eq!(r["last_seen"], day.as_str(), "find: last_seen is the day listed ({listed_at}): {r}");
 }
