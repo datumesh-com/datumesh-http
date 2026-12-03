@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.6.4 (unreleased)
+
+Additive; no stored row changes. The listed answers now follow spec-0.7.1 (5.5, 16.8, D126, D127).
+
+- **Describe of a listed name is a function answer (16.8).** `/describe/<name>` and `/fn/<name>?format=json` give `args` and
+  `returns` from the listed descriptor (all of its arguments), `publisher`, `listed`, `mesh`, `last_seen` and `address`,
+  with `label` and `description` when they are not empty. The `descriptor` member (a class answer's) and `outcome` (an
+  envelope's) are gone. A strict spec-0.7.1 client accepts the answer.
+- **Every find result names `fn`.** A result that has `publisher` now has `fn`, equal to `name` (which stays), held or
+  listed, so the result passes spec-0.7.1's find-result check. `source` is unchanged; it is queued for the next spec round.
+- **`last_seen` never empty.** A listed answer's `last_seen` (describe, the function page and a find result) is the host
+  row's day last seen, else the day the name was listed, never `""`.
+- **Regression test for define-then-calc** (2c3cfb0, cherry-picked as 6d75f4a) is kept with the listed-shape tests.
+- Test-only: `tests/p064_listed_shapes.rs` checks the shapes above as a strict spec-0.7.1 client, with datumesh-core 0.3.15
+  as a dev-dependency. The library still builds on datumesh-core 0.3.14.
+
 ## 0.6.3
 
 Additive; no stored row changes. No change to the protocol answers, and the JSON `/slice` is unchanged. Replaces 0.6.2,
