@@ -20,10 +20,10 @@ use std::time::{Duration, Instant};
 
 use datumesh_core::json::{self, Value};
 use datumesh_core::lexical;
-use datumesh_core::{KeyDocument, Keys};
+use datumesh_core::{ErrorCode, FunctionAnswer, FunctionDescriptor, KeyDocument, Keys};
 use datumesh_store::{ListedHost, Listing, ListingWrite, Store, SubjectKeys};
 
-use crate::envelope::{Cache, Reply};
+use crate::envelope::{self, Cache, Reply};
 
 /// The default interval between two runs of one host (`DATUMESH_LISTING_INTERVAL_SECS`, six hours).
 pub const DEFAULT_INTERVAL: Duration = Duration::from_secs(21_600);
@@ -865,30 +865,41 @@ pub(crate) fn takeover_note(inner: &crate::mesh::Inner, relays: &[String]) -> St
     notes.concat()
 }
 
-/// The members a listed name's description carries (describe and the function page as JSON).
-fn listed_members(store: &dyn Store, l: &Listing) -> Vec<(String, Value)> {
-    let last_seen = store.listed_host(&l.host).ok().flatten().and_then(|r| r.last_seen).unwrap_or_default();
-    let descriptor = json::parse(&l.descriptor).unwrap_or(Value::Null);
-    let s = |v: &str| Value::String(v.to_string());
-    vec![
-        ("outcome".into(), s("ok")),
-        ("kind".into(), s("function")),
-        ("fn".into(), s(&l.name)),
-        ("listed".into(), Value::Bool(true)),
-        ("mesh".into(), s(&mesh_of(&l.host))),
-        ("publisher".into(), s(&l.host)),
-        ("address".into(), s(&format!("{}/fn/{}", mesh_of(&l.host), l.name))),
-        ("last_seen".into(), s(&last_seen)),
-        ("fn_hash".into(), s(&l.fn_hash)),
-        ("label".into(), s(&l.label)),
-        ("description".into(), s(&l.description)),
-        ("descriptor".into(), descriptor),
-    ]
+/// The day a listed name was last seen: the host's row's `last_seen`, else the day it was listed (a date, 3.2), never "".
+pub(crate) fn last_seen_of(store: &dyn Store, l: &Listing) -> String {
+    let seen = store.listed_host(&l.host).ok().flatten().and_then(|r| r.last_seen).filter(|d| !d.is_empty());
+    seen.or_else(|| l.listed_at.get(..10).map(str::to_string)).unwrap_or_default()
 }
 
-/// `describe` of a listed name: its listed descriptor, with `listed: true`, the mesh and the day last seen.
+/// The members a listed name's description carries (describe and the function page as JSON): a spec-0.7.1 function
+/// answer (16.8) built from the listed descriptor, with `listed`, `mesh`, `last_seen` and `address`. `label` and
+/// `description` are given when they are not empty. `None` when the descriptor does not read.
+fn listed_members(store: &dyn Store, l: &Listing) -> Option<Vec<(String, Value)>> {
+    let d = FunctionDescriptor::from_json(&l.descriptor).ok()?;
+    let answer = FunctionAnswer::new(&l.name, &d).ok()?.with_publisher(&l.host).ok()?.to_json();
+    let Ok(Value::Object(mut members)) = json::parse(&answer) else { return None };
+    let s = |v: &str| Value::String(v.to_string());
+    let mesh = mesh_of(&l.host);
+    members.push(("listed".into(), Value::Bool(true)));
+    members.push(("mesh".into(), s(&mesh)));
+    members.push(("last_seen".into(), s(&last_seen_of(store, l))));
+    members.push(("address".into(), s(&format!("{mesh}/fn/{}", l.name))));
+    if !l.label.is_empty() {
+        members.push(("label".into(), s(&l.label)));
+    }
+    if !l.description.is_empty() {
+        members.push(("description".into(), s(&l.description)));
+    }
+    Some(members)
+}
+
+/// `describe` of a listed name: its listed descriptor as a function answer, with `listed: true`, the mesh and the day
+/// last seen.
 pub(crate) fn describe_reply(store: &dyn Store, l: &Listing) -> Reply {
-    Reply::json(200, Value::Object(listed_members(store, l)).to_jcs(), Cache::Public(300))
+    match listed_members(store, l) {
+        Some(m) => Reply::json(200, Value::Object(m).to_jcs(), Cache::Public(300)),
+        None => envelope::error_reply(ErrorCode::InputUnavailable),
+    }
 }
 
 fn escape(s: &str) -> String {
@@ -901,7 +912,7 @@ pub(crate) fn fn_reply(store: &dyn Store, l: &Listing, json_form: bool) -> Reply
     if json_form {
         return describe_reply(store, l);
     }
-    let members = listed_members(store, l);
+    let Some(members) = listed_members(store, l) else { return envelope::error_reply(ErrorCode::InputUnavailable) };
     let last_seen = members.iter().find(|(k, _)| k == "last_seen").and_then(|(_, v)| v.as_str()).unwrap_or_default();
     let address = mesh_of(&l.host) + "/fn/" + &l.name;
     let html = format!(
