@@ -62,15 +62,14 @@ async fn a_define_is_answered_at_once_by_cell_and_calc_twenty_times() {
 
         // At once: a calc over it.
         let formula = format!(r#"{}(site: "N") * 2"#, level_name(&h));
-        let res = p
-            .m
-            .http
-            .post(format!("{}/x/calc", p.m.base))
-            .header("content-type", "application/json")
-            .body(serde_json::to_vec(&json!({ "formula": formula })).unwrap())
-            .send()
-            .await
-            .unwrap();
+        let res =
+            p.m.http
+                .post(format!("{}/x/calc", p.m.base))
+                .header("content-type", "application/json")
+                .body(serde_json::to_vec(&json!({ "formula": formula })).unwrap())
+                .send()
+                .await
+                .unwrap();
         let status = res.status().as_u16();
         let body = res.bytes().await.unwrap();
         let text = String::from_utf8_lossy(&body).into_owned();
