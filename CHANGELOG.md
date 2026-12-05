@@ -4,6 +4,10 @@
 
 Additive; no stored row changes. The listed answers now follow spec-0.7.1 (5.5, 16.8, D126, D127).
 
+- **0.6.2 is yanked on crates.io:** its interval calls cost about 507 ms of database time each, and a misspelled key
+  about 15 s; fixed in 0.6.3; it was never deployed. Its image (`ghcr.io/datumesh-com/datumesh-mesh:0.6.2`,
+  `sha256:f5987fc1679f95faecc37aefd2ef43a1d764e91bf5a125ac63e0c461c2ec2f66`) is not for use.
+
 - **Describe of a listed name is a function answer (16.8).** `/describe/<name>` and `/fn/<name>?format=json` give `args` and
   `returns` from the listed descriptor (all of its arguments), `publisher`, `listed`, `mesh`, `last_seen` and `address`,
   with `label` and `description` when they are not empty. The `descriptor` member (a class answer's) and `outcome` (an
