@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.4 (unreleased)
+## 0.6.4
 
 Additive; no stored row changes. The listed answers now follow spec-0.7.1 (5.5, 16.8, D126, D127).
 
@@ -18,7 +18,8 @@ Additive; no stored row changes. The listed answers now follow spec-0.7.1 (5.5, 
   row's day last seen, else the day the name was listed, never `""`.
 - **Regression test for define-then-calc** (2c3cfb0, cherry-picked as 6d75f4a) is kept with the listed-shape tests.
 - Test-only: `tests/p064_listed_shapes.rs` checks the shapes above as a strict spec-0.7.1 client, with datumesh-core 0.3.15
-  as a dev-dependency. The library still builds on datumesh-core 0.3.14.
+  as a dev-dependency (its release commit, tag v0.3.15; spec-0.7.1, vendoring spec-0.7.2). The library still builds on
+  datumesh-core 0.3.14.
 
 ## 0.6.3
 

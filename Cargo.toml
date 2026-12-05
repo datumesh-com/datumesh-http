@@ -62,10 +62,11 @@ datumesh-store = { version = "0.7.3", features = ["sqlite"] }
 # store bundles.
 rusqlite = { version = "0.40.2", default-features = false, features = ["bundled"] }
 tokio = { version = "1.53", features = ["rt-multi-thread", "macros", "net", "time", "sync", "process"] }
-# spec-0.7.1's describe, find-result and envelope checks (tests/p064_listed_shapes.rs): datumesh-core 0.3.15 from its
-# branch spec-0.7.1, tests only, until 0.3.15 is on crates.io (the library builds on 0.3.14; a dev-dependency without a
-# version is dropped when the crate is packaged).
-datumesh-core-071 = { package = "datumesh-core", git = "https://github.com/datumesh-com/datumesh-core", rev = "0e90c286a3c640a60eb3082d9920cdd9c0b64552" }
+# spec-0.7.1's describe, find-result and envelope checks (tests/p064_listed_shapes.rs): datumesh-core 0.3.15, tests only,
+# at its release commit (tag v0.3.15). Cargo refuses the same crates.io package under two names, so the tests' alias
+# stays a git dependency (the library builds on 0.3.14; a dev-dependency without a version is dropped when the crate is
+# packaged).
+datumesh-core-071 = { package = "datumesh-core", git = "https://github.com/datumesh-com/datumesh-core", rev = "683bea6178fd92c332bdf982b3aaa42573284e41" }
 
 # The engine signs and the store verifies many receipts in the tests: curve25519 and sha2
 # are optimised even in test builds.
