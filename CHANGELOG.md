@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.0
+
+Dependencies of the units round (CONTRACT-units-year-integer.md 6.3): datumesh-core 0.4.0 (its `Type` and `Scalar`
+gain `integer`, `year` and `month`), datumesh-formula 0.8.0, datumesh-engine 0.8.0 and datumesh-store 0.8.0. The
+dependencies are unreleased, so this does not build from crates.io until they are.
+
 ## 0.6.4
 
 Additive; no stored row changes. The listed answers now follow spec-0.7.1 (5.5, 16.8, D126, D127).
