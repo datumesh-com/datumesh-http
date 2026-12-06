@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.6.5
+
+The freshness walk (item 8; CONTRACT-freshness-walk, ruling 17 of 5 Dec). Requires datumesh-store 0.7.4 and
+datumesh-engine 0.7.1; a deployed mesh runs store migration 21 before it serves (additive: three new tables, no
+existing row changed). No change of routes or answers.
+
+- **A held computed cell is read in two statements.** A held computed version is checked from its stored lineage
+  against the lineage's high-water, instead of walking its inputs, so a warm read no longer grows with the number
+  of inputs.
+- **Versions made before the migration** get their lineage check once, on their first current read that finds them
+  fresh; later reads take the two-statement path. Past reads write nothing.
+- **Tests:** the freshness walk on the mesh path (item 8).
+
 ## 0.6.4
 
 Additive; no stored row changes. The listed answers now follow spec-0.7.1 (5.5, 16.8, D126, D127).
