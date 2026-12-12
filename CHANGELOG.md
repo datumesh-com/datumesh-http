@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.0 (2026-12-12)
+
+Dependencies of the units round (CONTRACT-units-year-integer.md 6.3): datumesh-core 0.4.0 (its `Type` and `Scalar`
+gain `integer`, `year` and `month`), datumesh-formula 0.8.0, datumesh-engine 0.8.0 and datumesh-store 0.8.0, all from
+crates.io.
+
+This release includes 0.6.5's freshness walk (below) and needs the store migrations 21/17 and 22/18 (applied at start).
+
 ## 0.6.5
 
 The freshness walk (item 8; CONTRACT-freshness-walk, ruling 17 of 5 Dec). Requires datumesh-store 0.7.4 and

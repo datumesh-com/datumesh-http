@@ -6,9 +6,9 @@ The [Datumesh](https://datumesh.com) engine behind HTTPS ([spec-0.5.0](https://g
 
 ```toml
 [dependencies]
-datumesh-http = "0.3.1"
-datumesh-store = "0.4.2"
-datumesh-core = { version = "0.3.8", features = ["sign"] }
+datumesh-http = "0.7.0"
+datumesh-store = "0.8.0"
+datumesh-core = { version = "0.4.0", features = ["sign"] }
 ```
 
 A mesh for `mesh.example.com` on a fresh database: its key document in the store, a stored function and one value, then the envelope of the cell asked as a call and as a cell URI (the same bytes):

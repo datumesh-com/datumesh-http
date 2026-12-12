@@ -449,17 +449,6 @@ dependencies = [
 
 [[package]]
 name = "datumesh-core"
-version = "0.3.14"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0c13436dad1b2821a564fdf744f4217e7eb8f5b8c2823b4128aee759ff44730a"
-dependencies = [
- "curve25519-dalek",
- "sha2",
- "unicode-normalization",
-]
-
-[[package]]
-name = "datumesh-core"
 version = "0.3.15"
 source = "git+https://github.com/datumesh-com/datumesh-core?rev=683bea6178fd92c332bdf982b3aaa42573284e41#683bea6178fd92c332bdf982b3aaa42573284e41"
 dependencies = [
@@ -469,23 +458,34 @@ dependencies = [
 ]
 
 [[package]]
-name = "datumesh-engine"
-version = "0.7.1"
+name = "datumesh-core"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a7c76b99c9369e84413212c56c94c2a56e09c7680f7a224ea412edc012eed776"
+checksum = "6c6cde6c812e68ea2ff0bcbca3303aaf0c445f9a6de412baed31088648b8d978"
 dependencies = [
- "datumesh-core 0.3.14",
+ "curve25519-dalek",
+ "sha2",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "datumesh-engine"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dbafc039fa3ddbd59c62029a7895071dc25d080670f0fa7b892ba24055662a99"
+dependencies = [
+ "datumesh-core 0.4.0",
  "datumesh-store",
  "tracing",
 ]
 
 [[package]]
 name = "datumesh-formula"
-version = "0.7.0"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "410608a4ac34070ab3d6248167c396e09c233a26fb6b358b8b4f03c49a86ee55"
+checksum = "d46cc29c55d4f833820de131f5f5e028adbeb7a675fc1176533e10bfb8c8e55b"
 dependencies = [
- "datumesh-core 0.3.14",
+ "datumesh-core 0.4.0",
  "datumesh-engine",
  "datumesh-store",
  "unicode-normalization",
@@ -493,14 +493,14 @@ dependencies = [
 
 [[package]]
 name = "datumesh-http"
-version = "0.6.5"
+version = "0.7.0"
 dependencies = [
  "arrow-array",
  "arrow-ipc",
  "arrow-schema",
  "axum",
- "datumesh-core 0.3.14",
  "datumesh-core 0.3.15",
+ "datumesh-core 0.4.0",
  "datumesh-engine",
  "datumesh-formula",
  "datumesh-store",
@@ -524,11 +524,11 @@ dependencies = [
 
 [[package]]
 name = "datumesh-store"
-version = "0.7.4"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ee91bd1e770824097500b66f1b6cb7f7139df060c298bbde22224a8adf0a4fa1"
+checksum = "6c0e98380859e782ce6a5ac57fd8b6f9f2aba34b090d9c34725cc7ea01034950"
 dependencies = [
- "datumesh-core 0.3.14",
+ "datumesh-core 0.4.0",
  "postgres",
  "rusqlite",
  "rustls",

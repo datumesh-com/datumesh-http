@@ -1,7 +1,7 @@
 #!/bin/sh
 # Packaging test: `cargo package`, unpack the .crate in a fresh directory, build a new
-# project that depends on the packaged datumesh-http and on datumesh-store 0.6.3, datumesh-core
-# 0.3.14, datumesh-engine 0.6.0 and datumesh-formula 0.6.1 from crates.io, and run the README example against PostgreSQL 16 in
+# project that depends on the packaged datumesh-http and on datumesh-store 0.8.0, datumesh-core
+# 0.4.0, datumesh-engine 0.8.0 and datumesh-formula 0.8.0 from crates.io, and run the README example against PostgreSQL 16 in
 # a database of its own (empty: the example makes the schema), twice (it is idempotent).
 # The containers are named datumesh-http-package-*.
 # The packaged crate must carry no test material.
@@ -41,7 +41,7 @@ fi
 mkdir -p "$work/app/src"
 # The README's first ```rust block is the example.
 awk '/^```rust$/{f=1;next} /^```$/{if(f){exit}} f' "$root/README.md" > "$work/app/src/main.rs"
-printf '[package]\nname = "app"\nversion = "0.1.0"\nedition = "2021"\n\n[dependencies]\ndatumesh-http = { path = "../datumesh-http-%s" }\ndatumesh-store = "0.7.4"\ndatumesh-core = { version = "0.3.14", features = ["sign"] }\ndatumesh-engine = "0.7.1"\ndatumesh-formula = "0.7.0"\n' "$version" > "$work/app/Cargo.toml"
+printf '[package]\nname = "app"\nversion = "0.1.0"\nedition = "2021"\n\n[dependencies]\ndatumesh-http = { path = "../datumesh-http-%s" }\ndatumesh-store = "0.8.0"\ndatumesh-core = { version = "0.4.0", features = ["sign"] }\ndatumesh-engine = "0.8.0"\ndatumesh-formula = "0.8.0"\n' "$version" > "$work/app/Cargo.toml"
 
 psql_admin "CREATE DATABASE $db"
 trap 'psql_admin "DROP DATABASE IF EXISTS $db WITH (FORCE)"; rm -rf "$work"' EXIT
