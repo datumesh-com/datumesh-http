@@ -65,9 +65,8 @@ impl Rig {
         };
         let p = serve_pg(&admin, &whatif_lines(&calc()), None).await;
         let url = p.db_url.clone();
-        let store = Arc::new(common::on_thread(move || {
-            PgStore::connect_with(&url, PoolOptions::new().max_size(8)).unwrap()
-        }));
+        let store =
+            Arc::new(common::on_thread(move || PgStore::connect_with(&url, PoolOptions::new().max_size(8)).unwrap()));
         // Never dropped on a runtime thread (see `PgServed`).
         std::mem::forget(store.clone());
         let shared: Arc<dyn Store + Send + Sync> = store.clone();
@@ -428,7 +427,11 @@ async fn b3_pg_a_feed_written_while_a_computed_store_is_open_is_still_seen() {
     assert_eq!((status, v.as_deref()), (200, Some("10")), "before the feed");
     rig.feed(&[site_cell(&c.reading, "N", "50")]);
     let (status, v) = rig.status(&reading("N")).await;
-    assert_eq!((status, v.as_deref()), (200, Some("50")), "the feed's version is seen with A still open, not the held 10");
+    assert_eq!(
+        (status, v.as_deref()),
+        (200, Some("50")),
+        "the feed's version is seen with A still open, not the held 10"
+    );
     let (status, v) = rig.status(&double("N")).await;
     assert!(status == 202 || (status == 200 && v.as_deref() == Some("100")), "double(N) with A open: {status} {v:?}");
     a_tx.release();
