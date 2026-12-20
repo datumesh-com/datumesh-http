@@ -266,10 +266,10 @@ fn the_mesh_never_calls_put_descriptor_hashed() {
             let p = e.unwrap().path();
             if p.is_dir() {
                 walk(&p, hits);
-            } else if p.extension().is_some_and(|x| x == "rs") {
-                if std::fs::read_to_string(&p).unwrap().contains("put_descriptor_hashed") {
-                    hits.push(p.display().to_string());
-                }
+            } else if p.extension().is_some_and(|x| x == "rs")
+                && std::fs::read_to_string(&p).unwrap().contains("put_descriptor_hashed")
+            {
+                hits.push(p.display().to_string());
             }
         }
     }
