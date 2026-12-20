@@ -14,7 +14,7 @@
 use std::time::{Duration, Instant};
 
 use datumesh_core::json::{self, Value};
-use datumesh_core::{FunctionDescriptor, Receipt};
+use datumesh_core::Receipt;
 use datumesh_store::Store;
 
 use crate::envelope::{self, Cache, Reply};
@@ -151,7 +151,7 @@ pub(crate) fn data(inner: &Inner, name: &str) -> Option<Value> {
     let now = inner.now();
     let binding = store.resolve_binding(name, &now).ok()??;
     let fn_hash = binding.fn_hash.clone();
-    let d = FunctionDescriptor::from_json(&store.descriptor(&fn_hash)?).ok()?;
+    let d = crate::unrunnable::descriptor(&store.descriptor(&fn_hash)?).ok()?;
     let entry = crate::find::entry_by_name(store, name);
     let origin = inner.config.origin();
     let link = |n: &str| obj(vec![("name", s(n)), ("page", s(&page_url(inner, n)))]);

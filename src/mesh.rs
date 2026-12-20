@@ -1018,7 +1018,9 @@ impl Inner {
             return Ok(d.clone());
         }
         let bytes = self.store.descriptor(fn_hash).ok_or(ErrorCode::FnUnavailable)?;
-        let d = Arc::new(FunctionDescriptor::from_json(&bytes).map_err(|_| ErrorCode::FnUnavailable)?);
+        // A Python function in a build without core's `python` feature is read as a stored stand-in (0.7.1): its cells
+        // are answered from the store only. The cache is keyed by the stored hash, never the stand-in's.
+        let d = Arc::new(crate::unrunnable::descriptor(&bytes).map_err(|_| ErrorCode::FnUnavailable)?);
         let mut m = self.descriptors.lock().unwrap_or_else(|p| p.into_inner());
         if m.len() > 10_000 {
             m.clear();

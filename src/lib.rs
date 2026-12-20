@@ -179,6 +179,7 @@ mod series;
 pub mod slice;
 mod takeover;
 mod testrun;
+mod unrunnable;
 pub mod vectors;
 
 pub use config::Config;

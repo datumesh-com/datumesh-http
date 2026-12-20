@@ -2,8 +2,9 @@
 
 ## 0.7.1 (unreleased)
 
-The stale read. Requires datumesh-engine 0.8.1 (`Engine::memo_known_through`); datumesh-store 0.8.0 or later
-(`Store::seq_horizon`, since 0.7.4). No change of routes or of the shape of answers.
+Two changes. Requires datumesh-engine 0.8.1 (`Engine::memo_known_through`, and stored Python functions answered as stored functions); datumesh-store 0.8.0 or later (`Store::seq_horizon`, since 0.7.4); the tests need datumesh-store 0.8.2 (`Store::put_descriptor_hashed`). No route or shape of answers changes.
+
+### The stale read
 
 - **A long-lived mesh now follows writes made by other processes.** Before, `datumesh-mesh serve` learned only of
   its own writes, so after a feed (`datumesh-mesh publish-stored`, a separate process on the same database) wrote, the
@@ -24,6 +25,18 @@ The stale read. Requires datumesh-engine 0.8.1 (`Engine::memo_known_through`); d
   during the write is still seen.
 - **Own writes** (versions fetched from other meshes) are recorded with their order numbers and cause no clear.
   Computed results the mesh stores take no order number and move nothing.
+
+### A stored Python function read without core's `python` feature (datumesh-local 0.7.1, item 8)
+
+- **The mesh.** A Python function's descriptor that core refuses to parse is read as a stand-in: a stored function's
+  descriptor with the function's own signature and inputs. Its stored cells are answered with their receipts, a cell
+  with no version is `not_covered`, and nothing is evaluated or defined. Its `/fn` page, `describe` and
+  `/descriptor` answer; everything keyed by the function (the binding, `fn_hash` of the envelope and of `describe`)
+  carries the stored hash, never the stand-in's. The mesh never stores a descriptor by its hash alone.
+- **The client.** `Client::descriptor` returns such a descriptor's bytes after checking their hash on the JCS form:
+  bytes under another hash are `E_FN_HASH_MISMATCH` before any refusal of Python. `Client::slice_of` reads its
+  signature the same way.
+- **Tests:** `tests/python_descriptor_071.rs`.
 
 ## 0.7.0 (2026-12-12)
 

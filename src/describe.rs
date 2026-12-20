@@ -392,7 +392,20 @@ impl Inner {
                 }
             }
         }
-        let body = self.with_facets(answer.to_json(), name, CatalogKind::Function);
+        let mut body = answer.to_json();
+        // The answer of a stand-in (a Python function this build cannot parse) names the function's hash, not the
+        // stand-in's.
+        if crate::unrunnable::is_stand_in(d, fn_hash) {
+            if let Ok(Value::Object(mut members)) = json::parse(&body) {
+                for (k, v) in members.iter_mut() {
+                    if k == "fn_hash" {
+                        *v = Value::String(fn_hash.to_string());
+                    }
+                }
+                body = Value::Object(members).to_jcs();
+            }
+        }
+        let body = self.with_facets(body, name, CatalogKind::Function);
         Reply::json(200, body, Cache::NoStore)
     }
 

@@ -465,16 +465,26 @@ impl Client {
         Ok(Some(RemoteBinding { fn_hash: h.to_string(), since: since.to_string() }))
     }
 
-    /// The descriptor `fn_hash` names, from `host` (its hash checked).
+    /// The descriptor `fn_hash` names, from `host` (its hash checked). A Python function's descriptor is returned also
+    /// by a build without datumesh-core's `python` feature, its hash checked on the JCS form (0.7.1).
     pub fn descriptor(&self, host: &str, fn_hash: &str) -> Result<Vec<u8>, ClientError> {
         let url = self.endpoint(host, "descriptor", &[("hash", fn_hash)])?;
         let (status, body) = self.fetch(&url, None, MAX_BODY)?;
         if status != 200 {
             return Err(ClientError::new(ErrorCode::FnUnavailable, format!("{url}: status {status}")));
         }
-        let d = FunctionDescriptor::from_json(&body).map_err(|e| ClientError::new(e.code(), e.to_string()))?;
-        if d.hash() != fn_hash {
-            return Err(ClientError::new(ErrorCode::FnHashMismatch, format!("{url} gave the descriptor {}", d.hash())));
+        let got = match FunctionDescriptor::from_json(&body) {
+            Ok(d) => d.hash(),
+            // Bytes core does not parse (a Python function's, in a build without core's `python` feature): the hash
+            // is checked first, on the JCS form, then whether this build reads them (0.7.1).
+            Err(e) => match crate::unrunnable::jcs_hash(&body) {
+                Some(h) if h != fn_hash => h,
+                Some(h) if crate::unrunnable::descriptor(&body).is_ok() => h,
+                _ => return Err(ClientError::new(e.code(), e.to_string())),
+            },
+        };
+        if got != fn_hash {
+            return Err(ClientError::new(ErrorCode::FnHashMismatch, format!("{url} gave the descriptor {got}")));
         }
         Ok(body)
     }
@@ -633,7 +643,7 @@ impl Client {
                     .fn_hash
             }
         };
-        let d = FunctionDescriptor::from_json(&self.descriptor(host, &fn_hash)?)
+        let d = crate::unrunnable::descriptor(&self.descriptor(host, &fn_hash)?)
             .map_err(|e| ClientError::new(e.code(), e.to_string()))?;
         let r =
             parse_reference(&uri, &d.signature.to_value()).map_err(|e| ClientError::new(e.code(), e.to_string()))?;

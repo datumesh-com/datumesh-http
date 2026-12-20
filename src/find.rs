@@ -165,7 +165,7 @@ fn arg_list(sig: &Value) -> Args {
 fn fn_sig(ctx: &Ctx, name: &str) -> Option<(String, Args)> {
     let b = ctx.store.resolve_binding(name, &ctx.now).ok()??;
     let bytes = ctx.store.descriptor(&b.fn_hash)?;
-    let d = FunctionDescriptor::from_json(&bytes[..]).ok()?;
+    let d = crate::unrunnable::descriptor(&bytes[..]).ok()?;
     Some((b.fn_hash, arg_list(&d.signature.to_value())))
 }
 
@@ -483,7 +483,7 @@ fn method_value(ctx: &Ctx, lk: &mut Lookup, name: &str, mt: &str, score: f64) ->
 /// The arguments after the class's keys, and what the method returns (CONTRACT-1.7a H3).
 fn method_call_shape(store: &dyn Store, fn_hash: &str, keys: &[String]) -> (Value, Value) {
     let Some(bytes) = store.descriptor(fn_hash) else { return (Value::Null, Value::Null) };
-    let Ok(d) = FunctionDescriptor::from_json(&bytes[..]) else { return (Value::Null, Value::Null) };
+    let Ok(d) = crate::unrunnable::descriptor(&bytes[..]) else { return (Value::Null, Value::Null) };
     let sig = d.signature.to_value();
     let args = match sig.get("args") {
         Some(Value::Object(m)) => Value::Object(
