@@ -6,6 +6,8 @@ Two changes. Requires datumesh-engine 0.8.1 (`Engine::memo_known_through`, and s
 
 ### The stale read
 
+- **An open writer that took no order number since seen clears nothing.** When the horizon is unknown (a writer is in flight), the mesh reads `Store::seq_taken` (store 0.8.2); a number not above seen means no version was written by anyone since, so the memo stays.
+
 - **A long-lived mesh now follows writes made by other processes.** Before, `datumesh-mesh serve` learned only of
   its own writes, so after a feed (`datumesh-mesh publish-stored`, a separate process on the same database) wrote, the
   server kept answering the old value of a stored cell it had answered before, and a computed answer (a sum over a
