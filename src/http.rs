@@ -1444,7 +1444,47 @@ fn refuse_text(inner: &Inner, text: &str) -> Option<Reply> {
     }
 }
 
-/// Request ids, the access log, metrics and `Accept`.
+/// Whether a request on `route` (as `around` names it) first catches the mesh's memory up with the store (0.7.1, the
+/// stale read: another process may have written since; see `follow`). Every route does but those whose answers are
+/// content-addressed (a receipt, a descriptor, a blob), the key and mesh documents, the keys of `/x/keys`, a job's
+/// poll (its evaluation caught up when it began), and the server's own pages (health, metrics, the OpenAPI document).
+fn follows_writes(route: &str) -> bool {
+    !matches!(
+        route,
+        "/receipt/{hash}"
+            | "/descriptor/{hash}"
+            | "/blob/{sha256}"
+            | "/.well-known/datumesh.json"
+            | "/.well-known/datumesh-mesh.json"
+            | "/x/keys/challenge"
+            | "/x/keys"
+            | "/jobs/{job}"
+            | "/health"
+            | "/metrics"
+            | "/openapi.json"
+            | "other"
+    )
+}
+
+/// Catches the mesh up (a read of the store's horizon begun after this request arrived, on the blocking pool, shared
+/// with the requests that wait with it); false when that could not run.
+async fn caught_up(mesh: &Mesh) -> bool {
+    let inner = mesh.inner.clone();
+    mesh.inner
+        .follow
+        .caught_up(move || {
+            let pool = inner.pool.clone();
+            async move {
+                pool.run(move || {
+                    inner.catch_up();
+                })
+                .await
+            }
+        })
+        .await
+}
+
+/// Request ids, the access log, metrics and `Accept`; since 0.7.1 the catch-up with the store (`follows_writes`).
 async fn around(State(mesh): State<Mesh>, req: Request, next: Next) -> Response {
     let start = Instant::now();
     let route = req.extensions().get::<MatchedPath>().map(|m| m.as_str().to_string()).unwrap_or_else(|| "other".into());
@@ -1516,6 +1556,8 @@ async fn around(State(mesh): State<Mesh>, req: Request, next: Next) -> Response 
         && !acceptable(req.headers(), also)
     {
         not_acceptable()
+    } else if follows_writes(&route) && !caught_up(&mesh).await {
+        to_response(envelope::error_reply(ErrorCode::EvalUnavailable))
     } else {
         next.run(req).instrument(tracing::info_span!("request", request_id = %id)).await
     };

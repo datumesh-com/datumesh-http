@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.7.1 (unreleased)
+
+The stale read. Requires datumesh-engine 0.8.1 (`Engine::memo_known_through`); datumesh-store 0.8.0 or later
+(`Store::seq_horizon`, since 0.7.4). No change of routes or of the shape of answers.
+
+- **A long-lived mesh now follows writes made by other processes.** Before, `datumesh-mesh serve` learned only of
+  its own writes, so after a feed (`datumesh-mesh publish-stored`, a separate process on the same database) wrote, the
+  server kept answering the old value of a stored cell it had answered before, and a computed answer (a sum over a
+  slice) from before the new member or version; a computed result over the replaced input could be stored as fresh.
+  Now every request that reaches the engine or the mesh's answer caches first reads the store's order-number horizon;
+  when it moved past what this process has caught up with, for writes other than its own, the engine's memo, the
+  latest answers and the past slice bodies are cleared, and the engine is told the horizon, so what the request
+  computes and stores is born no later than it.
+- **Cost: at most one horizon read a request** (on the blocking pool), on every route but content-addressed reads
+  (`/receipt`, `/descriptor`, `/blob`), the key and mesh documents, `/x/keys`, `/jobs/<id>`, `/health`, `/metrics` and
+  `/openapi.json`. Concurrent requests share reads: each waits for one read begun after it arrived, so a burst costs
+  about two reads (the 1000-concurrent-gets load test passes unchanged). SQLite: one indexed statement (`max(seq)` of
+  the versions). PostgreSQL: two short statements on one connection, the sequence's `last_value` and the writers in
+  flight of the database (`pg_locks` with `pg_stat_activity`).
+- **A writer in flight (PostgreSQL)**: the horizon reads 0 while any writer of the database is open; the memo is then
+  cleared on each request and the horizon caught up with does not move, so a version committed after a read made
+  during the write is still seen.
+- **Own writes** (versions fetched from other meshes) are recorded with their order numbers and cause no clear.
+  Computed results the mesh stores take no order number and move nothing.
+
 ## 0.7.0 (2026-12-12)
 
 Dependencies of the units round (CONTRACT-units-year-integer.md 6.3): datumesh-core 0.4.0 (its `Type` and `Scalar`

@@ -158,6 +158,7 @@ pub mod envelope;
 mod find;
 pub mod find_order;
 mod fnpage;
+mod follow;
 pub mod foreign;
 mod http;
 mod instant;

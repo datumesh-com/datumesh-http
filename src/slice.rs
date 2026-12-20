@@ -54,6 +54,12 @@ pub(crate) struct BodyCache {
 }
 
 impl BodyCache {
+    /// Forgets every body (another process wrote: see `follow`).
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+        self.bytes = 0;
+    }
+
     fn get(&mut self, key: &BodyKey) -> Option<(Bytes, &'static str, Option<String>)> {
         let i = self.entries.iter().position(|(k, _, _, _)| k == key)?;
         let e = self.entries.remove(i)?;

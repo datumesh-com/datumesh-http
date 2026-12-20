@@ -214,6 +214,7 @@ impl MeshBuilder {
             by_hash: (0..32).map(|_| Mutex::new(HashMap::new())).collect(),
             latest: Latest::new(),
             targets: Targets::new(),
+            follow: Arc::new(crate::follow::Follow::default()),
             slice_bodies: Mutex::new(crate::slice::BodyCache::default()),
             known: Mutex::new(crate::describe::Index::default()),
             started: Instant::now(),
@@ -470,6 +471,8 @@ pub(crate) struct Inner {
     by_hash: Vec<Mutex<HashMap<String, Arc<ReceiptInfo>>>>,
     latest: Latest,
     targets: Targets,
+    /// The store's order-number horizon the caches have caught up with (0.7.1, the stale read; see `follow`).
+    pub(crate) follow: Arc<crate::follow::Follow>,
     /// The encoded whole-slice bodies at a past asof (CONTRACT-0.5.1 H1, bounded).
     pub(crate) slice_bodies: Mutex<crate::slice::BodyCache>,
     /// The index of the objects the mesh knows (describe, short ids).
@@ -1064,10 +1067,32 @@ impl Inner {
 
     /// A stored version was added for `cell_id`: the engine's memo, the latest answers and
     /// the latest answers forget what rests on it.
+    ///
+    /// Since 0.7.1 the order number of the cell's latest version, read before the telling, is recorded as told,
+    /// so that the next request's catch-up ([`Inner::catch_up`]) does not clear for it.
     pub(crate) fn version_added(&self, cell_id: &str) {
+        let seq = self.store.latest(cell_id).ok().flatten().map(|v| v.seq);
         self.engine.stored_version_added(cell_id);
         self.latest.forget(cell_id);
         self.index_stored_now(cell_id);
+        if let Some(seq) = seq {
+            self.follow.told(seq);
+        }
+    }
+
+    /// Catches the mesh's memory up with the store before a request (0.7.1, the stale read; see `follow`): one
+    /// read of the store's horizon, and when another process wrote since, the engine's memo, the latest answers
+    /// and the past slice bodies are cleared (then true). Blocking (a store read).
+    pub(crate) fn catch_up(&self) -> bool {
+        self.follow.catch_up(&*self.store, || self.forget_answers(), |seq| self.engine.memo_known_through(seq))
+    }
+
+    /// Forgets every answer held in memory: the engine's memo, the latest answers and the past slice bodies.
+    /// Descriptors, receipts and parsed targets are content-addressed and stay.
+    fn forget_answers(&self) {
+        self.engine.clear_memo();
+        self.latest.clear();
+        self.slice_bodies.lock().unwrap_or_else(|p| p.into_inner()).clear();
     }
 
     /// The receipt's hash, asof, trust and `ok` envelope (cached by its bytes).
