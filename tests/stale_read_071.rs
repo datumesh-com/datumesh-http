@@ -35,6 +35,9 @@ use datumesh_store::pg_unstable::postgres::{Config as PgConfig, NoTls};
 use datumesh_store::{PgStore, PoolOptions, SqliteStore, Store};
 use serde_json::Value;
 
+/// A later feed time than T2 (the same value as `catworld::T3`).
+const T3: &str = "2026-11-15T12:00:03.000000Z";
+
 /// A server on `store` (a handle of its own), on loopback.
 async fn serve_on(store: Arc<dyn Store + Send + Sync>) -> (String, tokio::task::JoinHandle<()>) {
     let mesh = common::bl(|| {
@@ -89,11 +92,17 @@ impl Env {
 
     /// What the feed process does: opens the database on a handle of its own, publishes `lines` at T2, closes.
     fn feed(&self, lines: &[String]) {
+        self.feed_at(lines, T2);
+    }
+
+    /// The same, publishing at the time `at`. A second feed to the same cell needs a later time than the first: a
+    /// version at the same tx is refused by `publish_stored_with`.
+    fn feed_at(&self, lines: &[String], at: &'static str) {
         match self {
             Env::Lite(s) => {
                 let f = write(&s.lite, "feed.jsonl", lines);
                 let store = SqliteStore::open(s.lite.path("store.db")).unwrap();
-                publish_stored_with(&store, &s.lite.key, HOST, &[HOST.to_string()], &f, &opts(T2))
+                publish_stored_with(&store, &s.lite.key, HOST, &[HOST.to_string()], &f, &opts(at))
                     .unwrap_or_else(|e| panic!("feed refused: {e}"));
             }
             Env::Pg(p) => {
@@ -105,7 +114,7 @@ impl Env {
                     std::fs::write(&f, lines.iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap();
                     let store = PgStore::connect_with(&url, PoolOptions::new().max_size(2)).unwrap();
                     let key = common::key_for(HOST);
-                    publish_stored_with(&store, &key, HOST, &[HOST.to_string()], &f, &opts(T2))
+                    publish_stored_with(&store, &key, HOST, &[HOST.to_string()], &f, &opts(at))
                         .unwrap_or_else(|e| panic!("feed refused: {e}"));
                     let _ = std::fs::remove_dir_all(&dir);
                 });
@@ -248,7 +257,7 @@ async fn d_lite_no_other_writer_answers_are_steady_and_a_later_feed_is_still_see
     for _ in 0..3 {
         assert_eq!(env.value(&all_sum()).await, "41");
     }
-    env.feed(&[site_cell(&c.reading, "S", "32")]);
+    env.feed_at(&[site_cell(&c.reading, "S", "32")], T3);
     assert_eq!(env.value(&all_sum()).await, "42", "a second feed after the first was seen");
 }
 
