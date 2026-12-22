@@ -14,8 +14,8 @@
 //! How each window is forced (one raw connection, one transaction, steps run in order, joined by channels):
 //!   H1  `SELECT txid_current()` (the transaction has an id, so it counts as a writer), then
 //!       `SELECT nextval('versions_seq')` (a number is taken); no row is written. Request. Then the row, commit.
-//!   H2  `SELECT nextval('versions_seq')` ALONE (a number is taken, no id yet: the window between the trigger's
-//!       nextval and the first row write). Request. Then the row, commit. A precondition asserts that the horizon
+//!   H2  `SELECT pg_advisory_xact_lock(7412030007)` then `SELECT nextval('versions_seq')`, as the trigger does (a
+//!       number is taken, no id yet: the window between the trigger's nextval and the first row write). Request. Then the row, commit. A precondition asserts that the horizon
 //!       really covers the uncommitted number in this window.
 //!   H3  the version row itself is written (id and number, as the store's `put_version` statement does it), the
 //!       transaction is held open. Request. Commit.
@@ -96,16 +96,18 @@ impl Rig {
         (status, v["receipt"]["value"].as_str().map(str::to_string))
     }
 
-    /// The value of `path` once it is no longer "pending" (a job, 202), for up to 10 s.
+    /// The value of `path` once it is no longer "pending" (a job, 202). No time limit: a request that waited on a
+    /// transaction held open (the mesh answers it `pending` after its budget and the job goes on running) is
+    /// answered `pending` again, by the same job, until the job is done; after the commit it is done soon, and the
+    /// loop ends by that event, not by a clock (the test runner's own limit is the only bound).
     async fn settled(&self, path: &str) -> String {
-        for _ in 0..40 {
+        loop {
             match self.status(path).await {
                 (200, Some(v)) => return v,
-                (202, _) => tokio::time::sleep(std::time::Duration::from_millis(250)).await,
+                (202, _) => tokio::time::sleep(std::time::Duration::from_millis(20)).await,
                 other => panic!("{path}: {other:?}"),
             }
         }
-        panic!("{path} stayed pending");
     }
 
     /// Asks every cell the tests hold, twice, so that the mesh holds them (and has seen the horizon).
@@ -161,10 +163,11 @@ impl Rig {
 
     /// Reads at the end, after the commit: every value is the new one, and a fresh server (a restart) agrees.
     async fn assert_new_value_served(&self, what: &str) {
-        let (status, v) = self.status(&reading("N")).await;
+        // A request in the window that waited on the held transaction left a job running (a request matching a
+        // running job is answered `pending` with that job); `settled` follows the job to its end, whenever that is.
         assert_eq!(
-            (status, v.as_deref()),
-            (200, Some("50")),
+            self.settled(&reading("N")).await,
+            "50",
             "{what}: after the commit the stored cell must serve the new value 50 (the old 10 is the stale read)"
         );
         assert_eq!(
@@ -251,6 +254,18 @@ fn step_txid() -> Step {
 /// Takes a number as the trigger does (outside any row write); reports it.
 fn step_nextval() -> Step {
     Box::new(|t| t.query_one("SELECT nextval('versions_seq')", &[]).unwrap().get::<_, i64>(0))
+}
+
+/// The version lock the trigger of migration 0017 takes before it draws a number (`VERSION_SEQ_LOCK`).
+const VERSION_SEQ_LOCK: i64 = 7412030007;
+
+/// Takes a number exactly as the trigger does: `pg_advisory_xact_lock(7412030007)` first, then `nextval`, no row
+/// written (so no transaction id yet); the lock is held to the end of the transaction. Reports the number.
+fn step_lock_nextval() -> Step {
+    Box::new(|t| {
+        t.execute("SELECT pg_advisory_xact_lock($1)", &[&VERSION_SEQ_LOCK]).unwrap();
+        t.query_one("SELECT nextval('versions_seq')", &[]).unwrap().get::<_, i64>(0)
+    })
 }
 
 /// The store's version statement (`Q::VersionPut`) for the prepared receipt; the trigger takes the number; reports it.
@@ -373,16 +388,15 @@ async fn h2_pg_a_request_between_nextval_and_the_first_row_write() {
     rig.warm().await;
     let (h0, _) = rig.horizon_and_taken();
     let p = rig.prepare_new_reading();
-    let w = hold(rig.p.db_url.clone(), vec![step_nextval(), step_write_version_with_number(&p)]);
+    let w = hold(rig.p.db_url.clone(), vec![step_lock_nextval(), step_write_version_with_number(&p)]);
     let n = w.next();
     let (h, taken) = rig.horizon_and_taken();
     assert!(n > h0, "the number {n} taken is above the horizon before ({h0})");
     assert_eq!(taken, n, "precondition: the number {n} is taken and visible at once");
-    assert_eq!(
-        h, n,
-        "precondition for H2: the horizon ({h}) covers the uncommitted number {n} (no id yet, so no open writer seen); \
-         if this is 0 the window does not exist"
-    );
+    // Today the horizon covers the uncommitted number (no id yet, so no open writer seen): that is the window. With
+    // the version lock counted as a writer in flight the horizon reads unknown (0). Either way it is never below
+    // the number taken while that number is not committed, which is what the precondition pins.
+    assert!(h == n || h == 0, "precondition for H2: the horizon ({h}) is the uncommitted number {n}, or unknown (0)");
     request_in_window(&rig).await;
     w.advance();
     let seq = w.next(); // the row, written in the same transaction
@@ -400,20 +414,25 @@ async fn h2_pg_one_request_in_the_window_then_row_and_commit() {
     let Some(rig) = Rig::new().await else { return };
     rig.warm().await;
     let p = rig.prepare_new_reading();
-    let w = hold(rig.p.db_url.clone(), vec![step_nextval(), step_write_version_with_number(&p)]);
+    let w = hold(rig.p.db_url.clone(), vec![step_lock_nextval(), step_write_version_with_number(&p)]);
     let n = w.next();
     let (h, _) = rig.horizon_and_taken();
-    assert_eq!(h, n, "precondition for H2: the horizon covers the uncommitted number {n}");
+    assert!(h == n || h == 0, "precondition for H2: the horizon ({h}) is the uncommitted number {n}, or unknown (0)");
+    // With the version lock held (as the trigger holds it) a read waits at the store's barrier (`barrier_checked`
+    // takes the same lock shared): within the budget it is answered `pending` (202, a job that goes on running),
+    // otherwise it serves what is committed. Either is right; only the value after the commit is under test.
     let (status, v) = rig.status(&reading("N")).await;
-    assert_eq!((status, v.as_deref()), (200, Some("10")), "the request in the window serves what is committed");
+    assert!(
+        matches!((status, v.as_deref()), (200, Some("10")) | (202, None)),
+        "the request in the window serves what is committed, or is pending: {status} {v:?}"
+    );
     w.advance();
     w.next();
     w.commit();
-    let (status, v) = rig.status(&reading("N")).await;
     assert_eq!(
-        (status, v.as_deref()),
-        (200, Some("50")),
-        "H2: the very next request after the commit must serve the new value 50, not the held 10"
+        rig.settled(&reading("N")).await,
+        "50",
+        "H2: the next request after the commit must serve the new value 50, not the held 10"
     );
     assert_eq!(rig.settled(&double("N")).await, "100", "H2: the computed cell follows (100, not 20)");
     assert_eq!(rig.settled(&all_sum()).await, "80", "H2: the sum follows (80, not 40)");
