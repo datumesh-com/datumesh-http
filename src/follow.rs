@@ -14,8 +14,7 @@
 //!
 //! A horizon of 0 (PostgreSQL: a writer of the database is in flight; or an empty store) or a failed read says
 //! nothing of what was committed since: the caches are cleared and seen does not move, so the next horizon above
-//! seen clears again, except that when the store can tell ([`Store::seq_taken`], read only then) that no order
-//! number has been taken since seen, an open writer has written nothing yet and nothing is cleared. Seen only moves up, and only to a horizon read before the clear that covers it.
+//! seen clears again. Seen only moves up, and only to a horizon read before the clear that covers it.
 //!
 //! Own writes: `Inner::version_added` records the order number of the cell's latest version, read before the
 //! engine is told; when every order number in (seen, horizon] is one of those, the memo knows them all and seen
@@ -80,18 +79,9 @@ impl Follow {
     /// it cleared.
     pub(crate) fn catch_up(&self, store: &dyn Store, clear: impl FnOnce(), known_through: impl FnOnce(i64)) -> bool {
         let h = store.seq_horizon().ok().filter(|h| *h > 0);
-        let taken = if h.is_none() { store.seq_taken().ok().flatten() } else { None };
         let mut s = self.state.lock().unwrap_or_else(|p| p.into_inner());
         let Some(h) = h else {
-            // Not known (a writer is in flight, or the read failed). A sequence's last value is seen at once,
-            // outside any transaction: when no number was taken since seen, nobody wrote a version, so nothing
-            // is cleared. Otherwise clear, and seen stays where it was (never a horizon a writer may pass).
-            if let (Some(t), Some(seen)) = (taken, s.seen) {
-                if t <= seen {
-                    known_through(seen);
-                    return false;
-                }
-            }
+            // Not known: clear, and seen stays where it was (never a horizon a writer in flight may pass).
             clear();
             known_through(s.seen.unwrap_or(0));
             return true;
