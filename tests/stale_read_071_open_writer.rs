@@ -167,9 +167,10 @@ impl Rig {
     fn feed(&self, lines: &[String]) {
         let (url, lines) = (self.p.db_url.clone(), lines.to_vec());
         common::on_thread(move || {
-            let dir = out_path(&format!("stale-ow-feed-{}", std::process::id()));
+            let uniq = unique_feed_name(&url);
+            let dir = out_path(&format!("stale-ow-feed-{}-{uniq}", std::process::id()));
             std::fs::create_dir_all(&dir).unwrap();
-            let f = dir.join(format!("feed-{}.jsonl", url.len()));
+            let f = dir.join(format!("feed-{uniq}.jsonl"));
             std::fs::write(&f, lines.iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap();
             let store = PgStore::connect_with(&url, PoolOptions::new().max_size(2)).unwrap();
             let key = common::key_for(HOST);
@@ -439,4 +440,11 @@ async fn b3_pg_a_feed_written_while_a_computed_store_is_open_is_still_seen() {
     assert_eq!(rig.settled(&double("N")).await, "100", "the computed answer follows the feed");
     assert_eq!(rig.settled(&all_sum()).await, "80");
     assert_eq!(rig.settled(&reading("S")).await, "30");
+}
+
+/// A name no other case of this process shares: the database's name (from the URL) and a process-wide counter.
+fn unique_feed_name(url: &str) -> String {
+    static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let db = url.rsplit('/').next().unwrap_or("db").split('?').next().unwrap_or("db");
+    format!("{db}-{}", COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst))
 }
