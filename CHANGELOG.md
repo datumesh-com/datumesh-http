@@ -1,8 +1,8 @@
 # Changelog
 
-## 0.7.1 (unreleased)
+## 0.7.1 (2026-12-22)
 
-Two changes. Requires datumesh-engine 0.8.1 (`Engine::memo_known_through`, and stored Python functions answered as stored functions); datumesh-store 0.8.0 or later (`Store::seq_horizon`, since 0.7.4); the tests need datumesh-store 0.8.2 (`Store::put_descriptor_hashed`). No route or shape of answers changes.
+Two changes. Requires datumesh-engine 0.8.1 (`Engine::memo_known_through`, and stored Python functions answered as stored functions); datumesh-store 0.8.2 (`Store::seq_taken`; the tests also use `Store::put_descriptor_hashed`). No route or shape of answers changes.
 
 ### The stale read
 

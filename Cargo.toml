@@ -25,7 +25,7 @@ path = "src/bin/datumesh-mesh.rs"
 # `sign` for the keys the binary generates.
 datumesh-core = { version = "0.4.0", features = ["sign"] }
 # PostgreSQL only (PgStore): no SQLite in the mesh binary or the image.
-datumesh-store = { version = "0.8.0", default-features = false }
+datumesh-store = { version = "0.8.2", default-features = false }
 # 0.8.1: a Python function's descriptor this build cannot parse is answered as a stored function (0.7.1 item 8).
 datumesh-engine = "0.8.1"
 # The formula runtime, and the call syntax (section 15's read syntax) parsed by its parser.
