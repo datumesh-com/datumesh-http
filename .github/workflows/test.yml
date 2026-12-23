@@ -35,6 +35,9 @@ jobs:
           submodules: true
       - run: rustup toolchain install ${{ matrix.toolchain }} --profile minimal && rustup default ${{ matrix.toolchain }}
       - run: cargo test --locked
+      # The runner's disk holds both builds and the test database: the debug build goes before the release
+      # build, or PostgreSQL runs out of room for its WAL (CI of 22 Dec 2026). target-out stays.
+      - run: rm -rf target/debug && df -h .
       # The brief's timings (batch, slice, load, rate limits) hold for an optimised build.
       - run: cargo test --release --locked
       # Request binding through the client libraries: Python datumesh 0.4.2, JS @datumesh/verify 0.4.2.
