@@ -482,8 +482,7 @@ dependencies = [
 [[package]]
 name = "datumesh-formula"
 version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d46cc29c55d4f833820de131f5f5e028adbeb7a675fc1176533e10bfb8c8e55b"
+source = "git+https://github.com/datumesh-com/datumesh-formula?rev=61317557e7da36b9e6dced480da8eadad7ff82ce#61317557e7da36b9e6dced480da8eadad7ff82ce"
 dependencies = [
  "datumesh-core 0.4.0",
  "datumesh-engine",

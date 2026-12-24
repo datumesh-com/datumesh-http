@@ -78,3 +78,8 @@ opt-level = 3
 
 [package.metadata.docs.rs]
 all-features = true
+
+# THIS BRANCH ONLY, never in a release: the fixed formula of datumesh-formula's branch release-0.8.1, until it is on
+# crates.io (note 24-02).
+[patch.crates-io]
+datumesh-formula = { git = "https://github.com/datumesh-com/datumesh-formula", rev = "61317557e7da36b9e6dced480da8eadad7ff82ce" }
