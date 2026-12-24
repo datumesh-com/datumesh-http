@@ -313,3 +313,131 @@ async fn k7_this_reads_an_inherited_method_of_the_defining_class() {
 
 /// The first file's clock of the last test: before the second's, so that the subclass binds after its parent.
 const BEFORE_T: &str = "2026-11-15T11:59:59.999999Z";
+
+// ---------------------------------------------------------------------------------------------
+// K7 and K5 together (16.3, "Inherited methods", "Static this"): `this.m()` in a subclass's own inline formula method reads
+// the subclass's `m` when the subclass overrides it, and the defining class's `m` when `m` is inherited. A method written
+// now (a signature, `{"stored": ..}` or `{"formula": ..}`) is the class's own unless it comes to the parent's function
+// hash, which is the ordinary rule of 16.3 (the same hash is inherited).
+
+fn shop(name: &str) -> String {
+    format!("{HOST}/shop/{name}")
+}
+
+/// A class line with one string key `sku` (when `parent` is none) or none of its own (a subclass over `parent`).
+fn class_over(name: &str, parent: Option<&str>, methods: Vec<(&str, Value)>) -> String {
+    let m: serde_json::Map<String, Value> = methods.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+    let mut d = json!({"methods": m, "steward": steward()});
+    match parent {
+        None => {
+            d["keys"] = json!({"sku": {"key_normalisation": "none", "type": "string"}});
+            d["order"] = json!(["sku"]);
+        }
+        Some(p) => {
+            d["keys"] = json!({});
+            d["order"] = json!([]);
+            d["parent"] = json!(p);
+        }
+    }
+    json!({"class": name, "descriptor": d}).to_string()
+}
+
+const BASE_T: &str = "2026-11-15T11:59:59.999999Z";
+
+/// `base`: stored `b` (10 for sku A) and `a` = `this.b() * 2`.
+fn base_world(lite: &Lite) -> String {
+    let base = shop("base");
+    let line = class_over(&base, None, vec![("b", price()), ("a", formula("this.b() * 2"))]);
+    let cell = cell_line(&format!("{base}/b"), &[("sku", "string", "A")], ("number", "10"));
+    publish(lite, "base.jsonl", &[line, cell], BASE_T).unwrap_or_else(|e| panic!("base: {e}"));
+    class_hash(lite, &base)
+}
+
+fn b_plus_1000() -> Value {
+    formula(&format!("{}/b(sku: sku) + 1000", shop("base")))
+}
+
+/// The scenario end to end. `sub` overrides `b` by a formula (`base/b + 1000`) and adds `c` = `this.b() * 2`: `this` reads
+/// `sub/b` (1010), so `c` is 2020, not 20. `sub2` overrides `b` the same way and writes its own `a` = `this.b() * 2`: 2020.
+/// The parent's `a` is still 20, and `sub` (which has no `a` of its own) still gives 20: `this` is static, a method that
+/// the subclass does not write reads the parent's `b` (16.3, no late binding).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn k7_this_reads_the_subclasss_own_override() {
+    let lite = Lite::new("cr-k7-own-override");
+    let bh = base_world(&lite);
+    let (s, s2) = (shop("sub"), shop("sub2"));
+    let sub = class_over(&s, Some(&bh), vec![("b", b_plus_1000()), ("c", formula("this.b() * 2"))]);
+    let sub2 = class_over(&s2, Some(&bh), vec![("b", b_plus_1000()), ("a", formula("this.b() * 2"))]);
+    publish(&lite, "subs.jsonl", &[sub, sub2], NOW).unwrap_or_else(|e| panic!("subclasses: {e}"));
+    let m = build_served(lite, None, |_| {}).await;
+    let b = ask(&m, &path(&format!("{s}(A).b()"), None)).await;
+    assert_eq!((b.outcome(), b.value()), ("ok", Some("1010")), "{}", b.text);
+    let c = ask(&m, &path(&format!("{s}(A).c()"), None)).await;
+    assert_eq!((c.outcome(), c.value()), ("ok", Some("2020")), "this.b() in sub's c reads sub/b: {}", c.text);
+    assert_eq!(c.inputs(), vec![b.receipt_hash()], "the input is the cell of sub/b");
+    let a2 = ask(&m, &path(&format!("{s2}(A).a()"), None)).await;
+    assert_eq!((a2.outcome(), a2.value()), ("ok", Some("2020")), "sub2's own a reads sub2/b: {}", a2.text);
+    let a = ask(&m, &path(&format!("{}(A).a()", shop("base")), None)).await;
+    assert_eq!((a.outcome(), a.value()), ("ok", Some("20")), "{}", a.text);
+    let inherited = ask(&m, &path(&format!("{s}(A).a()"), None)).await;
+    assert_eq!((inherited.outcome(), inherited.value()), ("ok", Some("20")), "static this: {}", inherited.text);
+}
+
+/// Three levels: `base` stores `b`, `sub` overrides it by a formula, `sub3` (parent `sub`) adds `c` = `this.b() * 2`. `b` is
+/// inherited from `sub` (the first class that gave it that hash), so `c` reads `sub/b`: 2020.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn k7_this_reads_the_middle_classs_override_three_levels_down() {
+    let lite = Lite::new("cr-k7-three-levels");
+    let bh = base_world(&lite);
+    let (s, t3) = (shop("sub"), shop("sub3"));
+    let sub = class_over(&s, Some(&bh), vec![("b", b_plus_1000())]);
+    publish(&lite, "sub.jsonl", &[sub], BEFORE_T).unwrap_or_else(|e| panic!("sub: {e}"));
+    let sh = class_hash(&lite, &s);
+    let third = class_over(&t3, Some(&sh), vec![("c", formula("this.b() * 2"))]);
+    publish(&lite, "third.jsonl", &[third], NOW).unwrap_or_else(|e| panic!("sub3: {e}"));
+    let m = build_served(lite, None, |_| {}).await;
+    let b = ask(&m, &path(&format!("{s}(A).b()"), None)).await;
+    assert_eq!((b.outcome(), b.value()), ("ok", Some("1010")), "{}", b.text);
+    let c = ask(&m, &path(&format!("{t3}(A).c()"), None)).await;
+    assert_eq!((c.outcome(), c.value()), ("ok", Some("2020")), "{}", c.text);
+    assert_eq!(c.inputs(), vec![b.receipt_hash()], "the input is the cell of sub/b, the class that defines b for sub3");
+}
+
+/// Guard: `sub` redeclares the stored `b` with the same signature (so the same function hash as `base`'s) and adds `c` =
+/// `this.b() * 2`. By 16.3 the same hash is inherited, so `c` reads `base/b` (20). This works today and must keep working.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn k7_a_redeclared_stored_method_with_the_parents_hash_is_inherited() {
+    let lite = Lite::new("cr-k7-redeclared");
+    let bh = base_world(&lite);
+    let s = shop("sub");
+    let sub = class_over(&s, Some(&bh), vec![("b", price()), ("c", formula("this.b() * 2"))]);
+    publish(&lite, "sub.jsonl", &[sub], NOW).unwrap_or_else(|e| panic!("sub: {e}"));
+    let m = build_served(lite, None, |_| {}).await;
+    let c = ask(&m, &path(&format!("{s}(A).c()"), None)).await;
+    assert_eq!((c.outcome(), c.value()), ("ok", Some("20")), "{}", c.text);
+    let plain = ask(&m, &format!("/cell/{}/b?sku=A", shop("base"))).await;
+    assert_eq!(c.inputs(), vec![plain.receipt_hash()], "the input is base's cell");
+}
+
+/// `sub` writes `b` as a formula whose compiled body has the parent's function hash (identical source and signature, here
+/// `this.p() + 5` over the stored `p`), and `c` = `this.b() * 2`. By hash `b` is inherited: `c` reads the parent's cell
+/// (`base/b`, 15, so `c` is 30), and the class publishes and answers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn k7_a_formula_method_with_the_parents_function_hash_is_inherited() {
+    let lite = Lite::new("cr-k7-same-formula");
+    let base = shop("base");
+    let line = class_over(&base, None, vec![("p", price()), ("b", formula("this.p() + 5"))]);
+    let cell = cell_line(&format!("{base}/p"), &[("sku", "string", "A")], ("number", "10"));
+    publish(&lite, "base.jsonl", &[line, cell], BASE_T).unwrap_or_else(|e| panic!("base: {e}"));
+    let bh = class_hash(&lite, &base);
+    let s = shop("sub");
+    let sub = class_over(&s, Some(&bh), vec![("b", formula("this.p() + 5")), ("c", formula("this.b() * 2"))]);
+    publish(&lite, "sub.jsonl", &[sub], NOW)
+        .unwrap_or_else(|e| panic!("a subclass writing the parent's own formula: {e}"));
+    let m = build_served(lite, None, |_| {}).await;
+    let c = ask(&m, &path(&format!("{s}(A).c()"), None)).await;
+    assert_eq!((c.outcome(), c.value()), ("ok", Some("30")), "{}", c.text);
+    let plain = ask(&m, &format!("/cell/{base}/b?sku=A")).await;
+    assert_eq!(plain.value(), Some("15"), "{}", plain.text);
+    assert_eq!(c.inputs(), vec![plain.receipt_hash()], "the input is base's cell: b is inherited by hash");
+}
