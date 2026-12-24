@@ -1077,6 +1077,7 @@ impl<S: Store + ?Sized> Planner<'_, S> {
             return Ok(descriptor.clone());
         }
         let mut hashes: BTreeMap<String, String> = BTreeMap::new();
+        // The draft's methods (the formulas' signatures, and the function hashes of the methods already known).
         let mut sigs: Vec<(String, Value)> = Vec::new();
         let mut formulas: Vec<(String, String, Value)> = Vec::new();
         let mut stored: Vec<(String, String, Vec<u8>)> = Vec::new();
@@ -1087,8 +1088,8 @@ impl<S: Store + ?Sized> Planner<'_, S> {
                     let bytes = function_bytes_of(&mut self.reads, self.store, &self.sim, h)
                         .map_err(err)?
                         .ok_or_else(|| err(format!("{fq}: no descriptor {h}")))?;
-                    let d = json::parse(&bytes).map_err(|e| err(e.to_string()))?;
-                    sigs.push((m.clone(), d.get("signature").cloned().unwrap_or(Value::Null)));
+                    json::parse(&bytes).map_err(|e| err(e.to_string()))?;
+                    sigs.push((m.clone(), Value::String(h.clone())));
                     hashes.insert(m.clone(), h.clone());
                 }
                 Value::Object(o) => {
@@ -1097,7 +1098,7 @@ impl<S: Store + ?Sized> Planner<'_, S> {
                         (Some(sig), None, None) => {
                             let fd = FunctionDescriptor::from_value(&stored_value(sig)).map_err(|e| err(format!("{fq}: {e}")))?;
                             hashes.insert(m.clone(), fd.hash());
-                            sigs.push((m.clone(), sig.clone()));
+                            sigs.push((m.clone(), Value::String(fd.hash())));
                             stored.push((fq, fd.hash(), fd.canonical()));
                         }
                         (None, Some(Value::String(src)), Some(sig)) => {
@@ -1121,6 +1122,7 @@ impl<S: Store + ?Sized> Planner<'_, S> {
         // The class's keys are the flattened ones (16.2): the parent's first, then the class's own.
         let mut keys: Vec<(String, Value)> = Vec::new();
         let mut order: Vec<Value> = Vec::new();
+        let mut parent_methods: BTreeMap<String, String> = BTreeMap::new();
         if let Some(p) = descriptor.get("parent").and_then(Value::as_str) {
             let bytes = self
                 .callers()
@@ -1133,6 +1135,9 @@ impl<S: Store + ?Sized> Planner<'_, S> {
             }
             if let Some(Value::Array(os)) = pv.get("order") {
                 order.extend(os.iter().cloned());
+            }
+            if let Some(Value::Object(ms)) = pv.get("methods") {
+                parent_methods.extend(ms.iter().filter_map(|(m, h)| h.as_str().map(|h| (m.clone(), h.to_string()))));
             }
         }
         if let Some(Value::Object(ks)) = descriptor.get("keys") {
@@ -1149,17 +1154,30 @@ impl<S: Store + ?Sized> Planner<'_, S> {
                 }
             }
         }
-        let mut draft_members = vec![
-            ("keys".to_string(), Value::Object(keys)),
-            ("order".to_string(), Value::Array(order)),
-            ("methods".to_string(), Value::Object(sigs)),
-        ];
-        if let Some(p) = descriptor.get("parent") {
-            draft_members.push(("parent".to_string(), p.clone()));
-        }
-        let draft = datumesh_formula::definition::ClassDraft::from_value(&Value::Object(draft_members))
-            .map_err(|e| err(format!("{class}: {e}")))?;
-        let defined = {
+        // A formula method whose compiled hash is the parent's is inherited (16.3), not the class's own, so
+        // the others, which read it with `this`, must be compiled with that hash known: compile again with the
+        // methods found so far given by their hashes, until the set no longer changes (each pass adds at least
+        // one, so at most one pass for each formula method after the first).
+        let mut inherited: BTreeSet<String> = BTreeSet::new();
+        let mut passes = 0;
+        let defined = loop {
+            let methods: Vec<(String, Value)> = sigs
+                .iter()
+                .map(|(m, v)| match parent_methods.get(m).filter(|_| inherited.contains(m)) {
+                    Some(h) => (m.clone(), Value::String(h.clone())),
+                    None => (m.clone(), v.clone()),
+                })
+                .collect();
+            let mut draft_members = vec![
+                ("keys".to_string(), Value::Object(keys.clone())),
+                ("order".to_string(), Value::Array(order.clone())),
+                ("methods".to_string(), Value::Object(methods)),
+            ];
+            if let Some(p) = descriptor.get("parent") {
+                draft_members.push(("parent".to_string(), p.clone()));
+            }
+            let draft = datumesh_formula::definition::ClassDraft::from_value(&Value::Object(draft_members))
+                .map_err(|e| err(format!("{class}: {e}")))?;
             let callers = self.callers();
             let mut defined = Vec::with_capacity(formulas.len());
             for (m, src, sig) in &formulas {
@@ -1169,7 +1187,19 @@ impl<S: Store + ?Sized> Planner<'_, S> {
                         .map_err(|e| err(format!("define {fq}: {e}")))?;
                 defined.push((m.clone(), def));
             }
-            defined
+            let same: BTreeSet<String> = defined
+                .iter()
+                .filter(|(m, d)| parent_methods.get(m) == Some(&d.fn_hash))
+                .map(|(m, _)| m.clone())
+                .collect();
+            if same == inherited {
+                break defined;
+            }
+            passes += 1;
+            if passes > formulas.len() {
+                return Err(err(format!("{class}: the methods do not settle which of them the parent's are (16.3)")));
+            }
+            inherited = same;
         };
         // Each formula method after the formula methods it reads with `this` (16.3): a cycle is refused.
         let names: BTreeSet<String> = defined.iter().map(|(m, _)| m.clone()).collect();
