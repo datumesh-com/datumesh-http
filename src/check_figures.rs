@@ -17,8 +17,6 @@ use datumesh_store::Store;
 pub const SAMPLE: usize = 100;
 /// The held figures listed at once.
 const PAGE: usize = 10_000;
-/// The figures given to the engine at once: what one has worked out the next ones read.
-const BATCH: usize = 50;
 /// How many figures up from recorded cells count as many.
 const HIGH: usize = 3;
 
@@ -191,37 +189,29 @@ pub fn check(
             }
         }
     }
-    // With a time to keep, fewer at once: it is looked at between two batches.
-    for batch in chosen.chunks(if options.time.is_some() { BATCH / 10 } else { BATCH }) {
+    // One checker for all: what one figure has worked out the next ones read, so a long chain is worked out once.
+    let mut checker = engine.figure_checker(None).map_err(|e| e.to_string())?;
+    for receipt in chosen {
         if options.time.is_some_and(|t| began.elapsed() >= t) {
             break;
         }
-        let figures: Vec<(Cell, (String, String))> = batch
-            .iter()
-            .map(|hash| {
-                let (cell, issued) = cell_of(store, hash).ok_or_else(|| format!("the store: no receipt {hash}"))?;
-                Ok((cell, (hash.clone(), issued)))
-            })
-            .collect::<Result<_, String>>()?;
-        let cells: Vec<Cell> = figures.iter().map(|(c, _)| c.clone()).collect();
-        let checked = engine.check_figures(&cells, None).map_err(|e| e.to_string())?;
-        for (c, (_, (receipt, issued))) in checked.iter().zip(figures) {
-            report.looked_at += 1;
-            if let Some(why) = why_not(c) {
-                report.not_comparable.push((call(&c.cell), why));
-            } else if c.differs() {
-                let lowest = c.lowest.as_deref().unwrap_or(c);
-                report.differences.push(Difference {
-                    cell: call(&c.cell),
-                    receipt,
-                    issued,
-                    held: value(&c.today),
-                    anew: value(&c.anew),
-                    lowest: (call(&lowest.cell), value(&lowest.today), value(&lowest.anew)),
-                });
-            } else {
-                report.equal += 1;
-            }
+        let (cell, issued) = cell_of(store, &receipt).ok_or_else(|| format!("the store: no receipt {receipt}"))?;
+        let c = checker.check(&cell).map_err(|e| e.to_string())?;
+        report.looked_at += 1;
+        if let Some(why) = why_not(&c) {
+            report.not_comparable.push((call(&c.cell), why));
+        } else if c.differs() {
+            let lowest = c.lowest.as_deref().unwrap_or(&c);
+            report.differences.push(Difference {
+                cell: call(&c.cell),
+                receipt,
+                issued,
+                held: value(&c.today),
+                anew: value(&c.anew),
+                lowest: (call(&lowest.cell), value(&lowest.today), value(&lowest.anew)),
+            });
+        } else {
+            report.equal += 1;
         }
     }
     Ok(report)
@@ -284,7 +274,9 @@ fn reason(e: &EngineError) -> &'static str {
 fn said(why: &str) -> &'static str {
     match why {
         "permission" => "no permission for it now",
-        "over_the_limit" => "needs more steps in one go than one question may take",
+        "over_the_limit" => {
+            "over the limit: one step of it alone needs more than one question may take, or all of it more than ten"
+        }
         "own_asof" => "reads its own as-of time",
         "input_not_held" => "reads something that is not held here",
         "older_definition" => "of a definition no longer in use",
