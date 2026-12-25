@@ -1098,7 +1098,7 @@ impl Inner {
     }
 
     /// The receipt's hash, asof, trust and `ok` envelope (cached by its bytes).
-    fn receipt_info(&self, bytes: &[u8]) -> Option<Arc<ReceiptInfo>> {
+    pub(crate) fn receipt_info(&self, bytes: &[u8]) -> Option<Arc<ReceiptInfo>> {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
         bytes.hash(&mut h);

@@ -460,15 +460,25 @@ impl Inner {
             members.push(("returns".into(), returns));
             methods.push((m.clone(), Value::Object(members)));
         }
-        let doc = Value::Object(vec![
+        let mut doc = vec![
             ("class".into(), Value::String(name.into())),
             ("class_hash".into(), Value::String(c.class_hash.clone())),
             ("descriptor".into(), descriptor),
             ("kind".into(), Value::String("class".into())),
             ("methods".into(), Value::Object(methods)),
             ("publisher".into(), Value::String(publisher_of(name).into())),
-        ]);
-        let body = self.with_facets(doc.to_jcs(), name, CatalogKind::Class);
+        ];
+        // The methods whose bodies are the parent's, rebuilt for the class (16.3, 16.8): read off the stored
+        // descriptors, so nothing is kept of what define did.
+        let callees = crate::publish::Callers::of_store(&*self.store);
+        let Ok(rebuilt) = datumesh_formula::definition::rebuilt_from(name, &c.descriptor, &callees) else {
+            return envelope::error_reply(ErrorCode::InputUnavailable);
+        };
+        if !rebuilt.is_empty() {
+            let from = rebuilt.into_iter().map(|(m, f)| (m, Value::String(f))).collect();
+            doc.push(("rebuilt_from".into(), Value::Object(from)));
+        }
+        let body = self.with_facets(Value::Object(doc).to_jcs(), name, CatalogKind::Class);
         Reply::json(200, body, Cache::Public(self.config.ttl.latest_max_age.as_secs()))
     }
 

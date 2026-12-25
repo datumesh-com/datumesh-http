@@ -13,7 +13,7 @@
 //! |---|---|
 //! | `GET /cell/<call or uri>` | the envelope (SPEC 5.5); `?asof=` for a call |
 //! | `POST /cells` | a JSON array of requests (calls or `cell://` URIs) to an array of envelopes, at most 1,000 |
-//! | `GET /slice/<call or uri with *>` | the members of a stored function's slice: JSON pages by key, or an Arrow IPC stream |
+//! | `GET /slice/<call or uri with *>` | the members of a slice, a stored function's or (by its `extent`) a computed method's: JSON pages by key, or an Arrow IPC stream |
 //! | `GET /receipt/<hash>`, `/descriptor/<hash>`, `/manifest/<slice id>/<members hash>`, `/blob/<sha256>` | the bytes, immutable (also `/slice/<slice id>/<members hash>`, SPEC 15.13) |
 //! | `GET /explain/<call or uri>` | the lineage as nested envelopes, depth-bounded (`depth=`, default 4, at most 16) |
 //! | `GET /find?q=` | functions, classes and methods of the catalog by keyword, each with its `kind` (a stub until 2.2) |
@@ -150,6 +150,7 @@ mod catalog;
 pub mod catalog_build;
 mod catalog_view;
 pub mod client;
+mod computed_slice;
 pub mod config;
 mod describe;
 pub mod domain;

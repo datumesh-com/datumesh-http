@@ -742,7 +742,7 @@ impl Inner {
 /// The members of a slice.
 #[utoipa::path(get, path = "/slice/{cell}",
     params(
-        ("cell" = String, Path, description = "A slice: a cell URI's rest or a call with `*` for open arguments, of a stored function; `?asof=`, `limit=` (JSON, default 1,000, at most 10,000), `after=` (the cursor of the previous page)."),
+        ("cell" = String, Path, description = "A slice: a cell URI's rest or a call with `*` for open arguments, of a stored function or of a computed method whose definition lists the ids of those arguments (`extent`; ids with no value are left out and counted in `omitted`); `?asof=`, `limit=` (JSON, default 1,000, at most 10,000), `after=` (the cursor of the previous page)."),
     ),
     responses(
         (status = 200, description = "JSON page of members, or with `Accept: application/vnd.apache.arrow.stream` an Arrow IPC stream", content_type = "application/json"),
@@ -780,7 +780,7 @@ async fn slice(State(mesh): State<Mesh>, uri: Uri, headers: HeaderMap, req: Requ
     // `?format=` is its own address; without it, an Accept that chooses Arrow gets Arrow, uncached (G1).
     let accept_arrow = format.is_none() && accepts(&headers, crate::slice::ARROW);
     let form = if accept_arrow { crate::slice::Form::Arrow } else { format.unwrap_or_default() };
-    let (r, next) = inner
+    let answer = inner
         .pool
         .clone()
         .run(move || {
@@ -788,8 +788,8 @@ async fn slice(State(mesh): State<Mesh>, uri: Uri, headers: HeaderMap, req: Requ
             inner.slice(&rest, &now, form)
         })
         .await
-        .unwrap_or_else(|| (envelope::error_reply(ErrorCode::EvalUnavailable), None));
-    let mut r = r;
+        .unwrap_or_else(|| envelope::error_reply(ErrorCode::EvalUnavailable).into());
+    let crate::slice::SliceReply { reply: mut r, next, headers: said } = answer;
     if accept_arrow {
         r.cache = Cache::NoStore;
     }
@@ -797,6 +797,12 @@ async fn slice(State(mesh): State<Mesh>, uri: Uri, headers: HeaderMap, req: Requ
     // A whole-slice page that names a `limit` and has more after it: the `Link` to the next (CONTRACT-protocol-part1 H2).
     if let Some(v) = next.and_then(|n| HeaderValue::from_str(&format!("<{n}>; rel=\"next\"")).ok()) {
         resp.headers_mut().insert(header::LINK, v);
+    }
+    // A computed slice's CSV or Arrow: what was left out, and whether more follows.
+    for (k, v) in said {
+        if let Ok(v) = HeaderValue::from_str(&v) {
+            resp.headers_mut().insert(k, v);
+        }
     }
     resp
 }

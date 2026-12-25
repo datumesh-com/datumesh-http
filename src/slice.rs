@@ -1,5 +1,5 @@
 //! `GET /slice/<call with *>`: the members of a stored function's slice as of an instant, as
-//! an Arrow IPC stream or as JSON pages, paginated by key.
+//! an Arrow IPC stream or as JSON pages, paginated by key. A computed method's slice: `computed_slice`.
 //!
 //! Members come from the store's `slice_values` (values, hashes and cells, no receipt bytes),
 //! in SPEC 15.13 key order. A slice read as of an instant at or before now is kept in a small
@@ -34,7 +34,7 @@ use crate::mesh::Inner;
 /// The media type of Arrow IPC streams.
 pub const ARROW: &str = "application/vnd.apache.arrow.stream";
 /// The media type of the CSV form of a slice (RFC 4180, UTF-8).
-const CSV: &str = "text/csv; charset=utf-8";
+pub(crate) const CSV: &str = "text/csv; charset=utf-8";
 
 /// The most bytes of whole-slice bodies the cache holds (CONTRACT-0.5.1 H1: 64 MB). A body larger than this is not cached.
 pub(crate) const BODY_CACHE_BYTES: usize = 64 << 20;
@@ -89,7 +89,7 @@ impl BodyCache {
 }
 
 /// The open arguments of a target, ascending.
-fn open_args(t: &Target) -> Vec<String> {
+pub(crate) fn open_args(t: &Target) -> Vec<String> {
     t.cell.args.iter().filter(|(_, a)| matches!(a, Arg::Slice)).map(|(k, _)| k.clone()).collect()
 }
 
@@ -98,11 +98,11 @@ fn key_of(m: &SliceValue, open: &[String]) -> Vec<Scalar> {
 }
 
 /// A cursor: hex of the JCS bytes of the key's typed scalars.
-fn cursor(key: &[Scalar]) -> String {
+pub(crate) fn cursor(key: &[Scalar]) -> String {
     lexical::to_hex(&Value::Array(key.iter().map(Scalar::to_value).collect()).to_jcs())
 }
 
-fn parse_cursor(s: &str) -> Option<Vec<Scalar>> {
+pub(crate) fn parse_cursor(s: &str) -> Option<Vec<Scalar>> {
     if !s.len().is_multiple_of(2) || s.len() > 1 << 16 {
         return None;
     }
@@ -121,6 +121,58 @@ pub(crate) enum Form {
     Json,
     Arrow,
     Csv,
+}
+
+/// A slice's answer: the reply, the `Link` to the next page of a whole-slice form, and the headers of a computed
+/// slice's CSV and Arrow forms (what was left out, and whether more follows).
+pub(crate) struct SliceReply {
+    pub(crate) reply: Reply,
+    pub(crate) next: Option<String>,
+    pub(crate) headers: Vec<(&'static str, String)>,
+}
+
+impl From<Reply> for SliceReply {
+    fn from(reply: Reply) -> SliceReply {
+        SliceReply { reply, next: None, headers: Vec::new() }
+    }
+}
+
+/// A row of the CSV and Arrow forms: a member's arguments, its value and its receipt's hash, tx and asof.
+pub(crate) struct Row<'a> {
+    pub(crate) args: &'a datumesh_core::Args,
+    pub(crate) value: &'a Scalar,
+    pub(crate) receipt: &'a str,
+    pub(crate) tx: &'a str,
+    pub(crate) asof: &'a str,
+}
+
+fn row_of(m: &SliceValue) -> Row<'_> {
+    Row {
+        args: &m.cell.args,
+        value: &m.value,
+        receipt: &m.version.receipt_hash,
+        tx: &m.version.tx,
+        asof: &m.version.asof,
+    }
+}
+
+/// The CSV form: one row a member, its key arguments, its value and its tx.
+pub(crate) fn csv_rows<T>(members: &[T], row: impl Fn(&T) -> Row<'_>, open: &[String]) -> String {
+    let mut out = String::new();
+    let mut head: Vec<String> = open.to_vec();
+    head.extend(["value".to_string(), "tx".to_string()]);
+    out.push_str(&head.iter().map(|h| csv_field(h)).collect::<Vec<_>>().join(","));
+    out.push_str("\r\n");
+    for m in members {
+        let r = row(m);
+        let mut cells: Vec<&str> =
+            open.iter().map(|k| r.args.get(k).and_then(Arg::scalar).map(Scalar::lexical).unwrap_or_default()).collect();
+        cells.push(r.value.lexical());
+        cells.push(r.tx);
+        out.push_str(&cells.iter().map(|c| csv_field(c)).collect::<Vec<_>>().join(","));
+        out.push_str("\r\n");
+    }
+    out
 }
 
 /// What a slice request asks besides the slice.
@@ -211,7 +263,7 @@ fn sort_key_at(t: &Target, key: &[Scalar]) -> Option<Vec<u8>> {
 
 impl Inner {
     /// The members of a whole-slice answer (CSV, Arrow): `limit=` when named, never above `slice_max` (H2).
-    fn whole_slice_page(&self, q: &SliceQuery) -> usize {
+    pub(crate) fn whole_slice_page(&self, q: &SliceQuery) -> usize {
         q.limit.unwrap_or(self.config.slice_max).min(self.config.slice_max).max(1)
     }
 
@@ -291,49 +343,59 @@ impl Inner {
     }
 
     /// Answers a slice request (blocking) in the form asked, with the `Link` to the next page of a whole-slice answer.
-    pub(crate) fn slice(&self, rest: &str, now: &str, form: Form) -> (Reply, Option<String>) {
+    pub(crate) fn slice(&self, rest: &str, now: &str, form: Form) -> SliceReply {
         // The store's barrier first (second review B2): a slice's answer is immutable, so it waits for the writers
         // in flight, and a store that does not answer in time is 503.
         if self.store.barrier().is_err() {
-            return (envelope::error_reply(datumesh_core::ErrorCode::InputUnavailable), None);
+            return envelope::error_reply(datumesh_core::ErrorCode::InputUnavailable).into();
         }
-        let mut next = None;
-        let r = self.slice_answer(rest, now, form, &mut next);
-        (r, next)
-    }
-
-    fn slice_answer(&self, rest: &str, now: &str, form: Form, next: &mut Option<String>) -> Reply {
         let (rest, mut q) = match split_query(rest) {
             Ok(x) => x,
-            Err(c) => return envelope::bad_request_reply(c),
+            Err(c) => return envelope::bad_request_reply(c).into(),
         };
         q.form = form;
         let target = match crate::call::resolve(&rest, now, &self.config.aliases, self, true) {
             Ok(t) => t,
-            Err(r) => return self.rejection(r, None),
+            Err(r) => return self.rejection(r, None).into(),
         };
-        if target.bound.descriptor.lang != "stored" {
-            // Members of a computed function would each be evaluated: not served in 0.1.0.
-            return envelope::error_reply(ErrorCode::EvalUnavailable);
+        let mut next = None;
+        match self.slice_answer(&target, &q, now, &mut next) {
+            Ok(reply) => SliceReply { reply, next, headers: Vec::new() },
+            // A computed method's members are each evaluated.
+            Err((slice, a)) => self.computed_slice(&target, slice, &q, &a, now),
         }
+    }
+
+    /// The answer of a stored function's slice; the slice of a computed method, and the instant it answers as of, are
+    /// handed back (`Err`) once the checks both share are done.
+    fn slice_answer(
+        &self,
+        target: &Target,
+        q: &SliceQuery,
+        now: &str,
+        next: &mut Option<String>,
+    ) -> Result<Reply, (Slice, String)> {
         if self.foreign.is_foreign(&target.fn_name()) {
-            return envelope::error_reply(ErrorCode::InputUnavailable);
+            return Ok(envelope::error_reply(ErrorCode::InputUnavailable));
         }
         if self.config.policy.rule(&target.fn_name()).is_some() {
-            return Reply::json(403, envelope::unlicensed(), Cache::Private);
+            return Ok(Reply::json(403, envelope::unlicensed(), Cache::Private));
         }
         let a = target.asof().unwrap_or(now).to_string();
         let slice = match Slice::from_value(&target.cell.to_value()) {
             Ok(s) => s,
             Err(e) => {
-                return envelope::bad_request_reply(if envelope::is_request_code(e.code()) {
+                return Ok(envelope::bad_request_reply(if envelope::is_request_code(e.code()) {
                     e.code()
                 } else {
                     ErrorCode::ParseUri
-                })
+                }))
             }
         };
-        let open = open_args(&target);
+        if target.bound.descriptor.lang != "stored" {
+            return Err((slice, a));
+        }
+        let open = open_args(target);
         let cache = if target.asof().is_some_and(|x| x <= now) {
             Cache::Immutable
         } else {
@@ -342,11 +404,11 @@ impl Inner {
         let after = match &q.after {
             None => None,
             Some(c) => match parse_cursor(c) {
-                Some(k) if k.len() == open.len() => match sort_key_at(&target, &k) {
+                Some(k) if k.len() == open.len() => match sort_key_at(target, &k) {
                     Some(sk) => Some(sk),
-                    None => return envelope::bad_request_reply(ErrorCode::ParseUri),
+                    None => return Ok(envelope::bad_request_reply(ErrorCode::ParseUri)),
                 },
-                _ => return envelope::bad_request_reply(ErrorCode::ParseUri),
+                _ => return Ok(envelope::bad_request_reply(ErrorCode::ParseUri)),
             },
         };
         // A whole-slice body (CSV, Arrow) at an explicit past asof is cached (CONTRACT-0.5.1 H1).
@@ -356,7 +418,7 @@ impl Inner {
             let hit = self.slice_bodies.lock().unwrap_or_else(|p| p.into_inner()).get(key);
             if let Some((body, content_type, link)) = hit {
                 *next = link;
-                return Reply { status: 200, body, content_type, cache, canonical: None, retry_after: None };
+                return Ok(Reply { status: 200, body, content_type, cache, canonical: None, retry_after: None });
             }
         }
         // The CSV and Arrow forms (mesh conveniences): a bound string key whose value no member has at any date answers
@@ -378,57 +440,40 @@ impl Inner {
         if q.form == Form::Csv {
             // One row a member, in key order: its key arguments, its value and its tx. At most `limit` rows, else the
             // whole slice up to the bound; with a `limit` and more members, a `Link` to the next page (H2).
-            let n = self.whole_slice_page(&q);
+            let n = self.whole_slice_page(q);
             let (members, more) = match self.page_of(&slice, &a, after.as_deref(), n) {
                 Ok(x) => x,
-                Err(c) => return envelope::error_reply(c),
+                Err(c) => return Ok(envelope::error_reply(c)),
             };
             if members.is_empty() {
-                if let Some(r) = self.not_held_reply(&target, &a, &keys, cache) {
-                    return r;
+                if let Some(r) = self.not_held_reply(target, &a, &keys, cache) {
+                    return Ok(r);
                 }
             }
-            let mut out = String::new();
-            let mut head: Vec<String> = open.clone();
-            head.extend(["value".to_string(), "tx".to_string()]);
-            out.push_str(&head.iter().map(|h| csv_field(h)).collect::<Vec<_>>().join(","));
-            out.push_str("\r\n");
-            for m in &members {
-                let mut cells: Vec<String> = open
-                    .iter()
-                    .map(|k| {
-                        m.cell.args.get(k).and_then(Arg::scalar).map(|x| x.lexical().to_string()).unwrap_or_default()
-                    })
-                    .collect();
-                cells.push(m.value.lexical().to_string());
-                cells.push(m.version.tx.clone());
-                out.push_str(&cells.iter().map(|c| csv_field(c)).collect::<Vec<_>>().join(","));
-                out.push_str("\r\n");
-            }
-            let body: Bytes = out.into_bytes().into();
-            let link = self.whole_slice_next(&target, &a, &open, members.last(), more, &q, n);
+            let body: Bytes = csv_rows(&members, row_of, &open).into_bytes().into();
+            let link = self.whole_slice_next(target, &a, &open, members.last(), more, q, n);
             if let Some(key) = body_key {
                 self.slice_bodies.lock().unwrap_or_else(|p| p.into_inner()).put(key, &body, CSV, link.clone());
             }
             *next = link;
-            return Reply { status: 200, body, content_type: CSV, cache, canonical: None, retry_after: None };
+            return Ok(Reply { status: 200, body, content_type: CSV, cache, canonical: None, retry_after: None });
         }
         if q.form == Form::Arrow {
-            let n = self.whole_slice_page(&q);
+            let n = self.whole_slice_page(q);
             let (members, more) = match self.page_of(&slice, &a, after.as_deref(), n) {
                 Ok(x) => x,
-                Err(c) => return envelope::error_reply(c),
+                Err(c) => return Ok(envelope::error_reply(c)),
             };
             if members.is_empty() {
-                if let Some(r) = self.not_held_reply(&target, &a, &keys, cache) {
-                    return r;
+                if let Some(r) = self.not_held_reply(target, &a, &keys, cache) {
+                    return Ok(r);
                 }
             }
             // The instant the members answer as of (CONTRACT-perf H7): `at`, the `asof` the JSON `next` pins.
             return match arrow_stream(&members, &open, &slice, &a, &target.fn_name()) {
                 Ok(body) => {
                     let body: Bytes = body.into();
-                    let link = self.whole_slice_next(&target, &a, &open, members.last(), more, &q, n);
+                    let link = self.whole_slice_next(target, &a, &open, members.last(), more, q, n);
                     if let Some(key) = body_key {
                         self.slice_bodies.lock().unwrap_or_else(|p| p.into_inner()).put(
                             key,
@@ -438,18 +483,18 @@ impl Inner {
                         );
                     }
                     *next = link;
-                    Reply { status: 200, body, content_type: ARROW, cache, canonical: None, retry_after: None }
+                    Ok(Reply { status: 200, body, content_type: ARROW, cache, canonical: None, retry_after: None })
                 }
                 Err(e) => {
                     tracing::warn!(target: "datumesh_http", error = %e, "arrow");
-                    envelope::error_reply(ErrorCode::EvalUnavailable)
+                    Ok(envelope::error_reply(ErrorCode::EvalUnavailable))
                 }
             };
         }
         let limit = q.limit.unwrap_or(self.config.slice_page).clamp(1, crate::config::MAX_SLICE_PAGE);
         let (members, more) = match self.page_of(&slice, &a, after.as_deref(), limit) {
             Ok(x) => x,
-            Err(c) => return envelope::error_reply(c),
+            Err(c) => return Ok(envelope::error_reply(c)),
         };
         // A page (5.6): the members' envelopes, in key order.
         let mut page = Vec::with_capacity(members.len());
@@ -459,7 +504,9 @@ impl Inner {
                     datumesh_core::Answer::ok(info.parsed.clone(), info.trust),
                     Some(&info.parsed.cell().fn_hash),
                 )),
-                None => return crate::envelope::error_answer_reply(ErrorCode::InputUnavailable, Some(slice.fn_hash())),
+                None => {
+                    return Ok(crate::envelope::error_answer_reply(ErrorCode::InputUnavailable, Some(slice.fn_hash())))
+                }
             }
         }
         let next = match members.last().filter(|_| more) {
@@ -476,7 +523,7 @@ impl Inner {
         };
         let fn_hash = slice.fn_hash().to_string();
         let answer = datumesh_core::Answer::page(datumesh_core::SlicePage::new(slice, page, next));
-        crate::envelope::answer_reply(&crate::envelope::with_fn_hash(answer, Some(&fn_hash)), cache)
+        Ok(crate::envelope::answer_reply(&crate::envelope::with_fn_hash(answer, Some(&fn_hash)), cache))
     }
 }
 
@@ -629,6 +676,19 @@ pub(crate) fn arrow_stream(
     asof: &str,
     function: &str,
 ) -> Result<Vec<u8>, String> {
+    arrow_rows(members, row_of, open, slice, asof, function, Vec::new())
+}
+
+/// The Arrow form of `members`, each read as a [`Row`]; `extra` is added to the schema's metadata.
+pub(crate) fn arrow_rows<T>(
+    members: &[T],
+    row: impl Fn(&T) -> Row<'_>,
+    open: &[String],
+    slice: &Slice,
+    asof: &str,
+    function: &str,
+    extra: Vec<(String, String)>,
+) -> Result<Vec<u8>, String> {
     let mut fields: Vec<Field> = open.iter().map(|k| Field::new(k, DataType::Utf8, false)).collect();
     for c in ["value", "type", "receipt", "tx", "asof"] {
         fields.push(Field::new(c, DataType::Utf8, false));
@@ -639,6 +699,7 @@ pub(crate) fn arrow_stream(
         ("function".to_string(), function.to_string()),
     ]
     .into_iter()
+    .chain(extra)
     .collect();
     let schema = Arc::new(Schema::new_with_metadata(fields, metadata));
     let mut out = Vec::new();
@@ -649,15 +710,15 @@ pub(crate) fn arrow_stream(
             for k in open {
                 let a: StringArray = chunk
                     .iter()
-                    .map(|m| Some(m.cell.args.get(k).and_then(Arg::scalar).map(Scalar::lexical).unwrap_or_default()))
+                    .map(|m| Some(row(m).args.get(k).and_then(Arg::scalar).map(Scalar::lexical).unwrap_or_default()))
                     .collect();
                 cols.push(Arc::new(a));
             }
-            let v: StringArray = chunk.iter().map(|m| Some(m.value.lexical())).collect();
-            let t: StringArray = chunk.iter().map(|m| Some(m.value.ty().as_str())).collect();
-            let r: StringArray = chunk.iter().map(|m| Some(m.version.receipt_hash.as_str())).collect();
-            let tx: StringArray = chunk.iter().map(|m| Some(m.version.tx.as_str())).collect();
-            let at: StringArray = chunk.iter().map(|m| Some(m.version.asof.as_str())).collect();
+            let v: StringArray = chunk.iter().map(|m| Some(row(m).value.lexical())).collect();
+            let t: StringArray = chunk.iter().map(|m| Some(row(m).value.ty().as_str())).collect();
+            let r: StringArray = chunk.iter().map(|m| Some(row(m).receipt)).collect();
+            let tx: StringArray = chunk.iter().map(|m| Some(row(m).tx)).collect();
+            let at: StringArray = chunk.iter().map(|m| Some(row(m).asof)).collect();
             for a in [v, t, r, tx, at] {
                 cols.push(Arc::new(a));
             }

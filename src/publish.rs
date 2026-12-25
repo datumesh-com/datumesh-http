@@ -70,7 +70,7 @@ use datumesh_core::{
     Scalar, SigningKey, Source, Type,
 };
 use datumesh_engine::{Clock, SystemClock};
-use datumesh_formula::definition::{Callee, Callees, ClassCallee};
+use datumesh_formula::definition::{define_subclasses, Callee, Callees, ClassCallee, ClassDraft, SubclassSpec};
 use datumesh_store::{Binding, CellWrite, FunctionTest, Namespace, Store};
 
 use crate::testrun::{self, run_test, Overlay, Ran, RowWrite, TestSpec};
@@ -271,9 +271,16 @@ impl Simulation {
 }
 
 /// The callees of a definition: the store's bindings, and with `sim` the file's own over them.
-struct Callers<'a, S: Store + ?Sized> {
+pub(crate) struct Callers<'a, S: Store + ?Sized> {
     store: &'a S,
     sim: Option<&'a Simulation>,
+}
+
+impl<'a, S: Store + ?Sized> Callers<'a, S> {
+    /// The store's own bindings.
+    pub(crate) fn of_store(store: &'a S) -> Callers<'a, S> {
+        Callers { store, sim: None }
+    }
 }
 
 impl<S: Store + ?Sized> Callers<'_, S> {
@@ -879,6 +886,8 @@ struct Planner<'a, S: Store + ?Sized> {
     tests: Vec<(usize, TestSpec)>,
     /// The computed functions the file defines: (line, name, function hash).
     formulas: Vec<(usize, String, String)>,
+    /// The methods rebuilt for the file's classes (16.3), whose text no line gives: as `formulas`.
+    rebuilt: Vec<(usize, String, String)>,
 }
 
 impl<S: Store + ?Sized> Planner<'_, S> {
@@ -1064,19 +1073,37 @@ impl<S: Store + ?Sized> Planner<'_, S> {
     /// place of what was written; a function hash is kept as it is. The functions are planned here and bound by the class
     /// (`bind_class`, one transaction), not by themselves. The formula methods' reads of each other with `this` must not form
     /// a cycle (16.3): a cycle is refused at the class line.
+    ///
+    /// A class with a parent goes the same way, whatever form its methods have (16.3, the class layer): the parent's
+    /// formulas that an override reaches are defined again as this class's, and what `super` reads as its `super_` methods.
+    /// Their names and hashes join the descriptor's `methods`; the second value names the `super_` ones.
     fn inline_methods(
         &mut self,
         n: usize,
         class: &str,
         descriptor: &Value,
         start: &str,
-    ) -> Result<Value, PublishError> {
+    ) -> Result<(Value, Vec<String>), PublishError> {
         let err = |d: String| PublishError::at(n, d);
-        let Some(Value::Object(written)) = descriptor.get("methods") else { return Ok(descriptor.clone()) };
+        let as_written = || Ok((descriptor.clone(), Vec::new()));
+        let Some(Value::Object(written)) = descriptor.get("methods") else { return as_written() };
         if !written.iter().any(|(_, v)| matches!(v, Value::Object(_))) {
-            return Ok(descriptor.clone());
+            // Every method given by its hash: a line define refuses anyway (an unknown parent or method) is left to it.
+            let hash = |h: &str| datumesh_core::lexical::check_hex(h, 64, "$").is_ok();
+            let known = |v: &Value| match v.as_str() {
+                Some(h) if hash(h) => self.callers().function_bytes(h).map_err(err).map(|b| b.is_some()),
+                _ => Ok(false),
+            };
+            match descriptor.get("parent").and_then(Value::as_str) {
+                Some(p) if hash(p) && self.callers().class_bytes(p).map_err(err)?.is_some() => {}
+                _ => return as_written(),
+            }
+            for (_, v) in written {
+                if !known(v)? {
+                    return as_written();
+                }
+            }
         }
-        let mut hashes: BTreeMap<String, String> = BTreeMap::new();
         // The draft's methods (the formulas' signatures, and the function hashes of the methods already known).
         let mut sigs: Vec<(String, Value)> = Vec::new();
         let mut formulas: Vec<(String, String, Value)> = Vec::new();
@@ -1090,14 +1117,12 @@ impl<S: Store + ?Sized> Planner<'_, S> {
                         .ok_or_else(|| err(format!("{fq}: no descriptor {h}")))?;
                     json::parse(&bytes).map_err(|e| err(e.to_string()))?;
                     sigs.push((m.clone(), Value::String(h.clone())));
-                    hashes.insert(m.clone(), h.clone());
                 }
                 Value::Object(o) => {
                     let get = |k: &str| o.iter().find(|(x, _)| x == k).map(|(_, y)| y);
                     match (get("stored"), get("formula"), get("signature")) {
                         (Some(sig), None, None) => {
                             let fd = FunctionDescriptor::from_value(&stored_value(sig)).map_err(|e| err(format!("{fq}: {e}")))?;
-                            hashes.insert(m.clone(), fd.hash());
                             sigs.push((m.clone(), Value::String(fd.hash())));
                             stored.push((fq, fd.hash(), fd.canonical()));
                         }
@@ -1122,7 +1147,6 @@ impl<S: Store + ?Sized> Planner<'_, S> {
         // The class's keys are the flattened ones (16.2): the parent's first, then the class's own.
         let mut keys: Vec<(String, Value)> = Vec::new();
         let mut order: Vec<Value> = Vec::new();
-        let mut parent_methods: BTreeMap<String, String> = BTreeMap::new();
         if let Some(p) = descriptor.get("parent").and_then(Value::as_str) {
             let bytes = self
                 .callers()
@@ -1135,9 +1159,6 @@ impl<S: Store + ?Sized> Planner<'_, S> {
             }
             if let Some(Value::Array(os)) = pv.get("order") {
                 order.extend(os.iter().cloned());
-            }
-            if let Some(Value::Object(ms)) = pv.get("methods") {
-                parent_methods.extend(ms.iter().filter_map(|(m, h)| h.as_str().map(|h| (m.clone(), h.to_string()))));
             }
         }
         if let Some(Value::Object(ks)) = descriptor.get("keys") {
@@ -1154,119 +1175,63 @@ impl<S: Store + ?Sized> Planner<'_, S> {
                 }
             }
         }
-        // A formula method whose compiled hash is the parent's is inherited (16.3), not the class's own, so
-        // the others, which read it with `this`, must be compiled with that hash known: compile again with the
-        // methods found so far given by their hashes, until the set no longer changes (each pass adds at least
-        // one, so at most one pass for each formula method after the first).
-        let mut inherited: BTreeSet<String> = BTreeSet::new();
-        let mut passes = 0;
-        let defined = loop {
-            let methods: Vec<(String, Value)> = sigs
-                .iter()
-                .map(|(m, v)| match parent_methods.get(m).filter(|_| inherited.contains(m)) {
-                    Some(h) => (m.clone(), Value::String(h.clone())),
-                    None => (m.clone(), v.clone()),
-                })
-                .collect();
-            let mut draft_members = vec![
-                ("keys".to_string(), Value::Object(keys.clone())),
-                ("order".to_string(), Value::Array(order.clone())),
-                ("methods".to_string(), Value::Object(methods)),
-            ];
-            if let Some(p) = descriptor.get("parent") {
-                draft_members.push(("parent".to_string(), p.clone()));
-            }
-            let draft = datumesh_formula::definition::ClassDraft::from_value(&Value::Object(draft_members))
-                .map_err(|e| err(format!("{class}: {e}")))?;
-            let callers = self.callers();
-            let mut defined = Vec::with_capacity(formulas.len());
-            for (m, src, sig) in &formulas {
-                let fq = format!("{class}/{m}");
-                let def =
-                    datumesh_formula::definition::define_method_in_draft(class, &draft, &fq, src, sig, &callers, start)
-                        .map_err(|e| err(format!("define {fq}: {e}")))?;
-                defined.push((m.clone(), def));
-            }
-            let same: BTreeSet<String> = defined
-                .iter()
-                .filter(|(m, d)| parent_methods.get(m) == Some(&d.fn_hash))
-                .map(|(m, _)| m.clone())
-                .collect();
-            if same == inherited {
-                break defined;
-            }
-            passes += 1;
-            if passes > formulas.len() {
-                return Err(err(format!("{class}: the methods do not settle which of them the parent's are (16.3)")));
-            }
-            inherited = same;
-        };
-        // Each formula method after the formula methods it reads with `this` (16.3): a cycle is refused.
-        let names: BTreeSet<String> = defined.iter().map(|(m, _)| m.clone()).collect();
-        let reads: BTreeMap<String, BTreeSet<String>> = defined
-            .iter()
-            .map(|(m, d)| {
-                let prefix = format!("{class}/");
-                let rs = d
-                    .callees
-                    .keys()
-                    .filter_map(|c| c.strip_prefix(prefix.as_str()))
-                    .filter(|x| names.contains(*x))
-                    .map(str::to_string)
-                    .collect();
-                (m.clone(), rs)
-            })
-            .collect();
-        let mut done: BTreeSet<String> = BTreeSet::new();
-        let mut order: Vec<String> = Vec::new();
-        while order.len() < defined.len() {
-            let next = defined
-                .iter()
-                .map(|(m, _)| m)
-                .find(|m| !done.contains(*m) && reads.get(*m).is_none_or(|rs| rs.iter().all(|r| done.contains(r))));
-            match next {
-                Some(m) => {
-                    done.insert(m.clone());
-                    order.push(m.clone());
-                }
-                None => {
-                    let left: Vec<&str> =
-                        defined.iter().map(|(m, _)| m.as_str()).filter(|m| !done.contains(*m)).collect();
-                    return Err(err(format!(
-                        "{class}: methods read each other with this ({}): refused (16.3)",
-                        left.join(", ")
-                    )));
-                }
-            }
-        }
-        let mut defined: BTreeMap<String, datumesh_formula::definition::Definition> = defined.into_iter().collect();
-        for m in order {
-            let def = defined.remove(&m).ok_or_else(|| err(format!("{class}/{m}: not defined")))?;
-            let fq = format!("{class}/{m}");
-            self.sim.descriptors.insert(def.fn_hash.clone(), def.bytes.clone());
+        // The formula crate orders the methods, tells the inherited ones (a formula that comes to the parent's hash) and
+        // rebuilds what the overrides reach (16.3).
+        let mut members = vec![
+            ("keys".to_string(), Value::Object(keys)),
+            ("order".to_string(), Value::Array(order)),
+            ("methods".to_string(), Value::Object(sigs)),
+        ];
+        members.extend(
+            descriptor
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter(|(k, _)| !["keys", "order", "methods"].contains(&k.as_str()))
+                .cloned(),
+        );
+        let draft = ClassDraft::from_value(&Value::Object(members)).map_err(|e| err(format!("{class}: {e}")))?;
+        let spec = SubclassSpec { class, draft: &draft, formulas: &formulas };
+        let defined = define_subclasses(&[spec], &self.callers(), start)
+            .map_err(|e| err(format!("define {class}: {e}")))?
+            .pop()
+            .ok_or_else(|| err(format!("{class}: not defined")))?;
+        let mut methods: Vec<String> = written.iter().map(|(m, _)| m.clone()).collect();
+        for f in defined.functions {
+            let hash = f.definition.fn_hash;
+            self.sim.descriptors.insert(hash.clone(), f.definition.bytes.clone());
             self.ops.push(Op::Function {
-                name: fq.clone(),
+                name: f.name.clone(),
                 start: start.to_string(),
-                hash: def.fn_hash.clone(),
-                bytes: def.bytes.clone(),
+                hash: hash.clone(),
+                bytes: f.definition.bytes,
                 bind: false,
             });
-            self.formulas.push((n, fq, def.fn_hash.clone()));
-            hashes.insert(m, def.fn_hash);
+            // The public rule is for the text an author writes: a rebuilt method's is its parent's, tested there.
+            match f.from {
+                None => self.formulas.push((n, f.name, hash)),
+                Some(_) => self.rebuilt.push((n, f.name, hash)),
+            }
+            if !methods.contains(&f.method) {
+                methods.push(f.method);
+            }
         }
-        let methods: Vec<(String, Value)> = written
-            .iter()
-            .map(|(m, _)| (m.clone(), Value::String(hashes.get(m).cloned().unwrap_or_default())))
+        let mut methods: Vec<(String, Value)> = methods
+            .into_iter()
+            .filter_map(|m| defined.descriptor.methods.get(&m).map(|h| (m.clone(), Value::String(h.clone()))))
             .collect();
+        methods.sort_by(|a, b| a.0.cmp(&b.0));
+        let generated: Vec<String> =
+            methods.iter().map(|(m, _)| m.clone()).filter(|m| datumesh_core::is_reserved_method(m)).collect();
         let mut out = descriptor.clone();
         if let Value::Object(members) = &mut out {
             for (k, v) in members.iter_mut() {
                 if k == "methods" {
-                    *v = Value::Object(methods.clone());
+                    *v = Value::Object(std::mem::take(&mut methods));
                 }
             }
         }
-        Ok(out)
+        Ok((out, generated))
     }
 
     /// `extends` of a function's catalogue entry (K9, the classes round): the class is bound, and the function takes its keys
@@ -1302,13 +1267,15 @@ impl<S: Store + ?Sized> Planner<'_, S> {
         let err = |d: String| PublishError::at(n, d);
         let written = v.get("descriptor").ok_or_else(|| err("a class without descriptor".into()))?;
         let start = bound_of(v, n, self.ctx.now)?;
-        let descriptor = &self.inline_methods(n, name, written, &start)?;
-        let def = datumesh_formula::definition::define_class(
+        let (descriptor, generated) = &self.inline_methods(n, name, written, &start)?;
+        let generated: Vec<&str> = generated.iter().map(String::as_str).collect();
+        let def = datumesh_formula::definition::define_class_generated(
             name,
             &descriptor.to_jcs(),
             definer(name, self.ctx.host, self.ctx.owned),
             &self.callers(),
             &start,
+            &generated,
         )
         .map_err(|e| err(format!("define {name}: {e}")))?;
         // put_class refuses under a suspended steward namespace, whether or not the name binds. A
@@ -1927,7 +1894,8 @@ fn overlay_of(ops: &[Op]) -> Result<Overlay, PublishError> {
 /// `checked` refuses the file when a test fails or the tests leave a derived case or a branch arm
 /// unexercised. For a stored function, the tests of the file are run and stored with their results
 /// (a cell that is not stored is `error`), and the file is never refused for them (spec 7.2: a stored
-/// function's tests are source-conformance tests). Returns the rows of the tests to hold (the file's
+/// function's tests are source-conformance tests). A method rebuilt for a subclass (`rebuilt`, 16.3) needs no
+/// tests, since its text is its parent's; the tests it has must pass and are held. Returns the rows of the tests to hold (the file's
 /// and the held ones of those functions).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn check_tests<S: Store + ?Sized>(
@@ -1935,6 +1903,7 @@ pub(crate) fn check_tests<S: Store + ?Sized>(
     overlay: &Overlay,
     tests: &[(usize, TestSpec)],
     formulas: &[(usize, String, String)],
+    rebuilt: &[(usize, String, String)],
     host: &str,
     now: &str,
     checked: bool,
@@ -1954,7 +1923,7 @@ pub(crate) fn check_tests<S: Store + ?Sized>(
         }
     }
     // The functions to run: the file's computed functions, then the stored functions of its tests.
-    let mut groups: Vec<(usize, String, String)> = formulas.to_vec();
+    let mut groups: Vec<(usize, String, String)> = formulas.iter().chain(rebuilt).cloned().collect();
     for (n, spec, hash) in &file_tests {
         if !groups.iter().any(|g| &g.2 == hash) {
             groups.push((*n, spec.function.clone(), hash.clone()));
@@ -1966,14 +1935,15 @@ pub(crate) fn check_tests<S: Store + ?Sized>(
             file_tests.iter().filter(|t| &t.2 == hash).map(|t| (t.0, t.1.clone())).collect();
         // The held tests of this function, read once (as 0.4.8 read them, before the function is built).
         let all_held = testrun::held_of_name(store, hash, name, now).map_err(|e| PublishError::at(*line, e))?;
-        if !checked && own.is_empty() && all_held.is_empty() {
+        let needs_tests = checked && formulas.iter().any(|f| &f.2 == hash);
+        if !needs_tests && own.is_empty() && all_held.is_empty() {
             continue;
         }
         let mut run = testrun::Run::new(store, overlay, now);
         let built = run.built(name, hash).map_err(|e| PublishError::at(*line, format!("{name}: {}", e.0)))?;
         // A computed function this file does not define keeps its behaviour: its tests are neither
         // checked nor stored here (as before stored functions' tests were held).
-        if built.compiled.is_some() && !formulas.iter().any(|f| &f.2 == hash) {
+        if built.compiled.is_some() && !formulas.iter().chain(rebuilt).any(|f| &f.2 == hash) {
             continue;
         }
         // A computed function's held tests are all run (its coverage is of all of them); a stored function's
@@ -2025,7 +1995,7 @@ pub(crate) fn check_tests<S: Store + ?Sized>(
             }
             let refs: Vec<&Ran> = ran.iter().collect();
             let cov = testrun::coverage_of(compiled, &built.function.signature, &refs);
-            if !cov.uncovered.is_empty() || !cov.unexercised.is_empty() {
+            if needs_tests && (!cov.uncovered.is_empty() || !cov.unexercised.is_empty()) {
                 let mut text = format!("{name} is missing tests:");
                 if !cov.uncovered.is_empty() {
                     let cases: Vec<&str> = cov.uncovered.iter().map(|c| c.0.as_str()).collect();
@@ -2154,16 +2124,17 @@ fn planned_lines<S: Store + ?Sized>(
         binds: Vec::new(),
         tests: Vec::new(),
         formulas: Vec::new(),
+        rebuilt: Vec::new(),
     };
     planner.run(&lines)?;
-    let Planner { ops, binds, tests, formulas, .. } = planner;
+    let Planner { ops, binds, tests, formulas, rebuilt, .. } = planner;
     if opts.backfill.is_some() {
         backfill_check(store, &binds)?;
     }
     // The tests of the file's computed functions, run over the store and the file's own writes:
     // refused before anything is written (Build 2 Part 3, D8).
     let overlay = overlay_of(&ops)?;
-    let rows = check_tests(store, &overlay, &tests, &formulas, host, &now, checked)?;
+    let rows = check_tests(store, &overlay, &tests, &formulas, &rebuilt, host, &now, checked)?;
     let (out, written) = write_ops(store, &ops)?;
     index_cell_values(store, &ops).map_err(|e| PublishError::at(0, format!("catalogue: {e}")))?;
     testrun::apply_rows(store, &rows, &now).map_err(|e| PublishError::at(0, format!("tests: {e}")))?;

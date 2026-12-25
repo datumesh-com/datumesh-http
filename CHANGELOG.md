@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased: late binding and `super` (the class layer, SPEC 16.3)
+
+Requires the unreleased datumesh-core and datumesh-formula of the class layer.
+
+- **A class line with a parent** defines again the parent's formulas that its overrides reach, and the `super_` methods its
+  `super` calls read, and binds them with the class in one transaction. This holds for methods given by hash too; one that reads
+  `super` as the parent has it, where the class sees it otherwise, is refused (`E_CLASS_METHOD`).
+- **The public tests rule** asks no tests of a rebuilt method, whose text is its parent's; the tests a file gives it must pass.
+- **`describe` of a class** carries `rebuilt_from`, read off the stored descriptors.
+
+## Unreleased: a slice of a computed method
+
+- **`GET /slice` answers a computed method's slice** when its definition lists the ids of the open arguments (`extent`,
+  SPEC 15.13), where it answered `E_EVAL_UNAVAILABLE`. Each member is what its own `/cell` read answers: its own receipt,
+  trust and fuel. Ids with no value do not appear, and the page says how many and why: `omitted`, `{"count", "reasons"}`,
+  counted for the page (CSV: the headers `x-datumesh-omitted`, `x-datumesh-omitted-reasons`; Arrow: the metadata `omitted`,
+  `omitted_reasons`). The time budget cuts a page short with a `next`; a CSV or Arrow answer with more after it says
+  `x-datumesh-truncated`. An argument with no ids is 400, `E_FORMULA_UNBOUNDED`, with what to do. The names are provisional.
+- **Clients released so far** refuse a page with a member they do not know (5.5), so a page with `omitted` is `E_ENVELOPE`
+  to them, never a list silently short; a page that left nothing out reads as before. Recorded slices are unchanged.
+
 ## 0.7.1 (2026-12-22)
 
 Two changes. Requires datumesh-engine 0.8.1 (`Engine::memo_known_through`, and stored Python functions answered as stored functions); datumesh-store 0.8.2 (`Store::seq_taken`; the tests also use `Store::put_descriptor_hashed`). No route or shape of answers changes.

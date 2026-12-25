@@ -190,6 +190,22 @@ pub struct Target {
 }
 
 impl Target {
+    /// The target of a member of this slice: the same function, pin and asof, with every argument given.
+    pub(crate) fn member(&self, args: datumesh_core::Args) -> Target {
+        let mut named = self.pinned_reference();
+        named.args = args.clone();
+        Target {
+            uri: datumesh_core::format_reference(&named),
+            reference: CellRef { args: args.clone(), ..self.reference.clone() },
+            cell: Cell { args, ..self.cell.clone() },
+            id: std::sync::OnceLock::new(),
+            key: std::sync::OnceLock::new(),
+            bound: self.bound.clone(),
+            pin: self.pin.clone(),
+            resolved: None,
+        }
+    }
+
     /// The function's fully qualified name.
     pub fn fn_name(&self) -> String {
         format!("{}/{}", self.reference.ns, self.reference.fn_name)
