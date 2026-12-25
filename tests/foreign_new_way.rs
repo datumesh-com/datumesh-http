@@ -150,7 +150,18 @@ async fn case_8_a_named_asof_before_the_change_keeps_the_old_value() {
     let (v1, r1) = value(&a, "top", &extra).await;
     let (v2, r2) = value(&a, "top", &extra).await;
     assert_eq!((v1.as_str(), v2.as_str()), ("10", "10"), "{}", r1.text());
-    assert_eq!(r1.json().get("receipt"), r2.json().get("receipt"), "asked twice: the same receipt");
+    // A read as of a past time stores nothing on a mesh (store_past_reads is off, the guard of http 0.5.5), so each ask signs
+    // anew: the receipts differ in `issued` and `sig` only. The claim is the same receipt apart from those two.
+    let (p1, p2) = (r1.json(), r2.json());
+    for field in
+        ["asof", "tx", "inputs", "licence", "value", "type", "cell", "valid", "summary", "computed_by", "publisher"]
+    {
+        assert_eq!(
+            p1.get("receipt").unwrap().get(field),
+            p2.get("receipt").unwrap().get(field),
+            "asked twice: `{field}` is the same"
+        );
+    }
     assert_eq!(value(&a, "top", "").await.0, "99", "and now: the new value");
 }
 
