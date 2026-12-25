@@ -80,7 +80,7 @@ fn document(host: &str, keys: Vec<Value>, declarations: Option<Value>) -> Result
 pub enum Declared {
     /// The entry was added.
     Added,
-    /// An open entry with the same `licence` and `valid_from` was closed at `valid_to`.
+    /// An entry with the same `licence` and `valid_from`, and no end or a later one, ends at `valid_to` now.
     Closed,
     /// The document already has exactly this entry: unchanged (the same bytes).
     Unchanged,
@@ -92,9 +92,9 @@ pub enum Declared {
 /// carrying that licence (SPEC 8.5). Since 0.2.1.
 ///
 /// Entries are never removed, only closed: an entry exactly as given leaves the document
-/// unchanged (so a declaration step can run again); an open entry with the same `licence` and
-/// `valid_from`, given a `valid_to`, is closed then; any other entry with the same `licence`
-/// and `valid_from` is refused (`E_KEY_DOC`), as is anything 9.2 rejects (a name under another
+/// unchanged (so a declaration step can run again); an entry with the same `licence` and
+/// `valid_from` that has no end or a later one, given a `valid_to`, ends then; any other entry
+/// with the same `licence` and `valid_from`, a later end included, is refused (`E_KEY_DOC`), as is anything 9.2 rejects (a name under another
 /// host, a bad licence or instant, more than 64 names or 16 entries). The keys are kept as
 /// they are. The result is canonical JSON, checked by 9.2.
 pub fn with_declaration(
@@ -111,7 +111,8 @@ pub fn with_declaration(
     let same_start = declarations.get(fn_name).iter().position(|e| e.licence == licence && e.valid_from == valid_from);
     let (declarations, what) = match same_start {
         Some(i) if declarations.get(fn_name)[i] == entry => return Ok((existing.to_vec(), Declared::Unchanged)),
-        Some(i) if declarations.get(fn_name)[i].valid_to.is_none() && valid_to.is_some() => {
+        // An end is moved earlier, never later: what was given after it would be a new permission.
+        Some(i) if valid_to.is_some_and(|new| declarations.get(fn_name)[i].valid_to.as_deref().is_none_or(|old| new < old)) => {
             // Rebuilt with that entry closed, every other entry as it was.
             let mut out = Declarations::new();
             for (name, entries) in declarations.iter() {
@@ -126,7 +127,7 @@ pub fn with_declaration(
             return Err(Error::new(
                 datumesh_core::ErrorCode::KeyDoc,
                 "$.declarations",
-                format!("{fn_name} already has an entry for {licence} from {valid_from}: entries are never removed, only closed"),
+                format!("{fn_name} already has an entry for {licence} from {valid_from}: entries are never removed, only closed, and an end is not moved later"),
             ))
         }
         None => {
@@ -163,6 +164,15 @@ pub enum DeclareError {
         /// The mesh clock.
         now: String,
     },
+    /// A `valid_to` with no `valid_from`, and several entries of the function and licence last beyond it: which one ends?
+    SeveralOpen {
+        /// The function.
+        fn_name: String,
+        /// The licence.
+        licence: String,
+        /// The starts of those entries.
+        starts: Vec<String>,
+    },
     /// The key document refuses the declaration (SPEC 9.2, as [`with_declaration`] says).
     Key(Error),
     /// The store refused: no key document of the host, or a write failed.
@@ -180,6 +190,13 @@ impl std::fmt::Display for DeclareError {
             DeclareError::EndBeforeNow { fn_name, end, now } => {
                 write!(f, "declaration end {end} of {fn_name} is earlier than the mesh clock {now} (rule A)")
             }
+            DeclareError::SeveralOpen { fn_name, licence, starts } => write!(
+                f,
+                "{fn_name} has {} declarations for {licence} that last beyond that end, from {}: name the one to close with \
+                 --valid-from",
+                starts.len(),
+                starts.join(" and from ")
+            ),
             DeclareError::Key(e) => write!(f, "{e}"),
             DeclareError::Store(e) => f.write_str(e),
             DeclareError::Reserved(e) => f.write_str(e),
@@ -189,10 +206,30 @@ impl std::fmt::Display for DeclareError {
 
 impl std::error::Error for DeclareError {}
 
+/// What [`declare_entry`] did: the entry it added, closed or found, and every entry the function has now.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeclaredEntry {
+    /// Added, closed or unchanged.
+    pub what: Declared,
+    /// The entry.
+    pub entry: Declaration,
+    /// The end it had before, when a later one was moved to `entry`'s.
+    pub old_end: Option<String>,
+    /// The function's entries, that one included, under whatever licence, as the document has them.
+    pub entries: Vec<Declaration>,
+}
+
 /// As [`with_declaration`], for the store's key document of `host` (since CONTRACT-1.8b H1): the
 /// declaration is written with `put_namespace` at the clock's now. Rule A: an explicit
 /// `valid_from` or `valid_to` earlier than the clock's now is refused, with nothing written; with
 /// no `valid_from` it is now. The document is read from `store`, which must hold one.
+///
+/// A `valid_to` ends what lasts beyond it, an entry with a later end too (an end is moved earlier, never later): with no
+/// `valid_from`, the one entry of the function and `licence` that began before it and has no end or a later one
+/// (several: [`DeclareError::SeveralOpen`]); with the `valid_from` of an entry there is, that entry, however long ago it
+/// began, since closing it records no start (nor does giving an entry again, which changes nothing). With none to close, an
+/// entry from now until `valid_to` is added.
 pub fn declare_at<S: Store + ?Sized>(
     store: &S,
     host: &str,
@@ -202,25 +239,73 @@ pub fn declare_at<S: Store + ?Sized>(
     valid_to: Option<&str>,
     clock: &dyn Clock,
 ) -> Result<Declared, DeclareError> {
+    declare_entry(store, host, fn_name, licence, valid_from, valid_to, clock).map(|d| d.what)
+}
+
+/// [`declare_at`], saying which entry it was and what the function's entries are now.
+pub fn declare_entry<S: Store + ?Sized>(
+    store: &S,
+    host: &str,
+    fn_name: &str,
+    licence: &str,
+    valid_from: Option<&str>,
+    valid_to: Option<&str>,
+    clock: &dyn Clock,
+) -> Result<DeclaredEntry, DeclareError> {
     let now = clock.now();
     crate::reserved::check(host, fn_name, None).map_err(DeclareError::Reserved)?;
-    if let Some(start) = valid_from.filter(|f| *f < now.as_str()) {
-        return Err(DeclareError::StartBeforeNow { fn_name: fn_name.into(), start: start.into(), now });
-    }
     if let Some(end) = valid_to.filter(|t| *t < now.as_str()) {
         return Err(DeclareError::EndBeforeNow { fn_name: fn_name.into(), end: end.into(), now });
     }
-    let existing = store
-        .namespace(host)
-        .map_err(|e| DeclareError::Store(e.to_string()))?
-        .ok_or_else(|| DeclareError::Store(format!("the store holds no key document of {host}")))?
-        .keydoc;
-    let from = valid_from.unwrap_or(now.as_str());
-    let (doc, what) = with_declaration(host, &existing, fn_name, licence, from, valid_to).map_err(DeclareError::Key)?;
+    // Read before the start is judged; a store without the document is said after it, as before.
+    let existing = store.namespace(host).map_err(|e| DeclareError::Store(e.to_string()))?.map(|n| n.keydoc);
+    let entries_of = |doc: &[u8]| -> Result<Vec<Declaration>, DeclareError> {
+        let d = KeyDocument::from_json(host, doc).map_err(DeclareError::Key)?.declarations;
+        Ok(d.map(|d| d.get(fn_name).to_vec()).unwrap_or_default())
+    };
+    let held: Vec<Declaration> = match &existing {
+        Some(doc) => entries_of(doc)?.into_iter().filter(|e| e.licence == licence).collect(),
+        None => Vec::new(),
+    };
+    let from = match (valid_from, valid_to) {
+        // The start of an entry there is: no start is recorded, so it may be past.
+        (Some(start), _) if held.iter().any(|e| e.valid_from == start) => start.to_string(),
+        (Some(start), _) if start < now.as_str() => {
+            return Err(DeclareError::StartBeforeNow { fn_name: fn_name.into(), start: start.into(), now });
+        }
+        (Some(start), _) => start.to_string(),
+        (None, None) => now.clone(),
+        (None, Some(end)) => {
+            // What the end would cut short; an entry that begins later is another matter.
+            let lasting: Vec<&Declaration> = held
+                .iter()
+                .filter(|e| e.valid_from.as_str() < end && e.valid_to.as_deref().is_none_or(|t| t > end))
+                .collect();
+            let ending = held.iter().find(|e| e.valid_from <= now && e.valid_to.as_deref() == Some(end));
+            match (lasting.as_slice(), ending) {
+                ([one], _) => one.valid_from.clone(),
+                ([], Some(e)) => e.valid_from.clone(),
+                ([], None) => now.clone(),
+                (several, _) => {
+                    return Err(DeclareError::SeveralOpen {
+                        fn_name: fn_name.into(),
+                        licence: licence.into(),
+                        starts: several.iter().map(|e| e.valid_from.clone()).collect(),
+                    })
+                }
+            }
+        }
+    };
+    let old_end = held.iter().find(|e| e.valid_from == from).and_then(|e| e.valid_to.clone());
+    let existing = existing.ok_or_else(|| DeclareError::Store(format!("the store holds no key document of {host}")))?;
+    let (doc, what) =
+        with_declaration(host, &existing, fn_name, licence, &from, valid_to).map_err(DeclareError::Key)?;
     if what != Declared::Unchanged {
         store.put_namespace(host, &doc, &now).map_err(|e| DeclareError::Store(e.to_string()))?;
     }
-    Ok(what)
+    let entry = Declaration::new(licence, &from, valid_to).map_err(DeclareError::Key)?;
+    let old_end = old_end.filter(|_| what == Declared::Closed);
+    Ok(DeclaredEntry { what, entry, old_end, entries: entries_of(&doc)? })
 }
 
 /// The key document `existing` of `host` with the key `public` registered from `valid_from` (QUESTIONS-build2
