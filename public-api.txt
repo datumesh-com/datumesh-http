@@ -643,8 +643,16 @@ pub datumesh_http::keydoc::DeclareError::EndBeforeNow
 pub datumesh_http::keydoc::DeclareError::EndBeforeNow::end: alloc::string::String
 pub datumesh_http::keydoc::DeclareError::EndBeforeNow::fn_name: alloc::string::String
 pub datumesh_http::keydoc::DeclareError::EndBeforeNow::now: alloc::string::String
+pub datumesh_http::keydoc::DeclareError::EndsAlready
+pub datumesh_http::keydoc::DeclareError::EndsAlready::end: alloc::string::String
+pub datumesh_http::keydoc::DeclareError::EndsAlready::fn_name: alloc::string::String
+pub datumesh_http::keydoc::DeclareError::EndsAlready::licence: alloc::string::String
 pub datumesh_http::keydoc::DeclareError::Key(datumesh_core::error::Error)
 pub datumesh_http::keydoc::DeclareError::Reserved(alloc::string::String)
+pub datumesh_http::keydoc::DeclareError::SeveralOpen
+pub datumesh_http::keydoc::DeclareError::SeveralOpen::fn_name: alloc::string::String
+pub datumesh_http::keydoc::DeclareError::SeveralOpen::licence: alloc::string::String
+pub datumesh_http::keydoc::DeclareError::SeveralOpen::starts: alloc::vec::Vec<alloc::string::String>
 pub datumesh_http::keydoc::DeclareError::StartBeforeNow
 pub datumesh_http::keydoc::DeclareError::StartBeforeNow::fn_name: alloc::string::String
 pub datumesh_http::keydoc::DeclareError::StartBeforeNow::now: alloc::string::String
@@ -668,7 +676,20 @@ impl core::fmt::Debug for datumesh_http::keydoc::Declared
 pub fn datumesh_http::keydoc::Declared::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for datumesh_http::keydoc::Declared
 impl core::marker::StructuralPartialEq for datumesh_http::keydoc::Declared
+#[non_exhaustive] pub struct datumesh_http::keydoc::DeclaredEntry
+pub datumesh_http::keydoc::DeclaredEntry::entries: alloc::vec::Vec<datumesh_core::licence::Declaration>
+pub datumesh_http::keydoc::DeclaredEntry::entry: datumesh_core::licence::Declaration
+pub datumesh_http::keydoc::DeclaredEntry::what: datumesh_http::keydoc::Declared
+impl core::clone::Clone for datumesh_http::keydoc::DeclaredEntry
+pub fn datumesh_http::keydoc::DeclaredEntry::clone(&self) -> Self
+impl core::cmp::Eq for datumesh_http::keydoc::DeclaredEntry
+impl core::cmp::PartialEq for datumesh_http::keydoc::DeclaredEntry
+pub fn datumesh_http::keydoc::DeclaredEntry::eq(&self, &Self) -> bool
+impl core::fmt::Debug for datumesh_http::keydoc::DeclaredEntry
+pub fn datumesh_http::keydoc::DeclaredEntry::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for datumesh_http::keydoc::DeclaredEntry
 pub fn datumesh_http::keydoc::declare_at<S: datumesh_store::Store + ?core::marker::Sized>(&S, &str, &str, &str, core::option::Option<&str>, core::option::Option<&str>, &dyn datumesh_engine::clock::Clock) -> core::result::Result<datumesh_http::keydoc::Declared, datumesh_http::keydoc::DeclareError>
+pub fn datumesh_http::keydoc::declare_entry<S: datumesh_store::Store + ?core::marker::Sized>(&S, &str, &str, &str, core::option::Option<&str>, core::option::Option<&str>, &dyn datumesh_engine::clock::Clock) -> core::result::Result<datumesh_http::keydoc::DeclaredEntry, datumesh_http::keydoc::DeclareError>
 pub fn datumesh_http::keydoc::with_declaration(&str, &[u8], &str, &str, &str, core::option::Option<&str>) -> core::result::Result<(alloc::vec::Vec<u8>, datumesh_http::keydoc::Declared), datumesh_core::error::Error>
 pub fn datumesh_http::keydoc::with_key(&str, core::option::Option<&[u8]>, &datumesh_core::sign::SigningKey, &str) -> core::result::Result<alloc::vec::Vec<u8>, datumesh_core::error::Error>
 pub fn datumesh_http::keydoc::with_registered(&str, &[u8], &[u8; 32], &str) -> core::result::Result<core::option::Option<alloc::vec::Vec<u8>>, datumesh_core::error::Error>

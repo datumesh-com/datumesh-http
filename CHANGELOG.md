@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased: a declaration can be closed
+
+- **Fixed: `datumesh-mesh declare --valid-to` did not close a declaration that had begun.** Alone, it added a second entry from now
+  until that instant and left the old one open for good, so new figures went on being permitted; with the entry's own `--valid-from`
+  it was refused as a start before now. Now `--valid-to` alone closes the one entry of the function and licence that has no end;
+  several are refused, naming their starts; with none, an entry from now is added, as before. `--valid-from` may be the start of an
+  entry there is. A publisher who closed one with 0.7.1 or earlier should look at its key document and close it again.
+- **`declare` says what it did and what is open**: `declaration` (`added`, `closed`, `unchanged`), the entry's `valid_from`, and
+  `entries`, all of the function's with `open_now`. New: `keydoc::declare_entry`, `DeclaredEntry`,
+  `DeclareError::{SeveralOpen, EndsAlready}`; an end earlier than the one an open entry has already is refused.
+
 ## Unreleased: a long process
 
 - **The mesh's own caches have a limit in bytes** (`DATUMESH_KEPT_MB`, `MeshBuilder::kept_megabytes`). They were limited by
