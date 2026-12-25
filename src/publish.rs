@@ -38,6 +38,9 @@
 //! formula line, or in an inline method, one that is a slip of a known member (`bonud`) is refused, and so is one that says what
 //! is defined where the line does not read it (`applies_from` on a formula line).
 //!
+//! The tests of a computed function are run where the file defines it, bound already or not. A test line of one that the file
+//! does not define is not run and not kept, and a warning says so.
+//!
 //! The function of a cell is the one its name is bound to as of the cell's `tx`. Re-running a
 //! file changes nothing (a cell line without `tx` whose latest version states the same thing is
 //! skipped, since 0.3.1): descriptors and blobs are content-addressed, signing is deterministic
@@ -2204,7 +2207,8 @@ fn overlay_of(ops: &[Op]) -> Result<Overlay, PublishError> {
 /// (a cell that is not stored is `error`), and the file is never refused for them (spec 7.2: a stored
 /// function's tests are source-conformance tests). A method rebuilt for a subclass (`rebuilt`, 16.3) needs no
 /// tests, since its text is its parent's; the tests it has must pass and are held. Returns the rows of the tests to hold (the file's
-/// and the held ones of those functions).
+/// and the held ones of those functions). A computed function that the file has tests of and does not define goes to `warnings`:
+/// they are not run.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn check_tests<S: Store + ?Sized>(
     store: &S,
@@ -2215,6 +2219,7 @@ pub(crate) fn check_tests<S: Store + ?Sized>(
     host: &str,
     now: &str,
     checked: bool,
+    warnings: &mut Vec<String>,
 ) -> Result<Vec<RowWrite>, PublishError> {
     let mut file_tests: Vec<(usize, TestSpec, String)> = Vec::new();
     for (n, spec) in tests {
@@ -2250,8 +2255,14 @@ pub(crate) fn check_tests<S: Store + ?Sized>(
         let mut run = testrun::Run::new(store, overlay, now);
         let built = run.built(name, hash).map_err(|e| PublishError::at(*line, format!("{name}: {}", e.0)))?;
         // A computed function this file does not define keeps its behaviour: its tests are neither
-        // checked nor stored here (as before stored functions' tests were held).
+        // checked nor stored here (as before stored functions' tests were held), which is told.
         if built.compiled.is_some() && !formulas.iter().chain(rebuilt).any(|f| &f.2 == hash) {
+            let (s, are) = if own.len() == 1 { ("", "is") } else { ("s", "are") };
+            warnings.push(format!(
+                "{} test{s} of {name} {are} not run and not kept (the first: line {line}): this file does not define it. Put its \
+                 definition, as it is, in the same file",
+                own.len()
+            ));
             continue;
         }
         // A computed function's held tests are all run (its coverage is of all of them); a stored function's
@@ -2444,9 +2455,11 @@ fn planned_lines<S: Store + ?Sized>(
     // The tests of the file's computed functions, run over the store and the file's own writes:
     // refused before anything is written (Build 2 Part 3, D8).
     let overlay = overlay_of(&ops)?;
-    let rows = check_tests(store, &overlay, &tests, &formulas, &rebuilt, host, &now, checked)?;
+    let mut unrun = Vec::new();
+    let rows = check_tests(store, &overlay, &tests, &formulas, &rebuilt, host, &now, checked, &mut unrun)?;
     let (mut out, written) = write_ops(store, &ops)?;
     out.warnings.extend(unread.warnings());
+    out.warnings.extend(unrun);
     for (name, old, class) in &replaced {
         // The file is written: a warning that cannot be worked out is told to the log and refuses nothing.
         match list_warnings(store, name, old, class) {
