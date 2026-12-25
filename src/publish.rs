@@ -34,8 +34,12 @@
 //!   receipt signs it, and its trust is `relayed`; its rules are the receipt's (`retrieved` no later
 //!   than `issued`, a publisher that does not relay itself, `https://` URLs), refused at the line.
 //!
-//! A class, function or formula line with any other member is refused ([`check_definition_line`]); one of a cell line is
-//! not read, and [`Published::warnings`] says so, once for each name ([`UnreadMembers`]).
+//! A member that is not read is told, once for each name ([`UnreadMembers`], [`Published::warnings`]). On a class, function or
+//! formula line, or in an inline method, one that is a slip of a known member (`bonud`) is refused, and so is one that says what
+//! is defined where the line does not read it (`applies_from` on a formula line).
+//!
+//! The tests of a computed function are run where the file defines it, bound already or not. A test line of one that the file
+//! does not define is not run and not kept, and a warning says so.
 //!
 //! The function of a cell is the one its name is bound to as of the cell's `tx`. Re-running a
 //! file changes nothing (a cell line without `tx` whose latest version states the same thing is
@@ -968,27 +972,6 @@ const DEFINITION_LINES: [(&str, &[&str]); 3] = [
 /// The members of a cell line.
 const CELL_LINE: [&str; 9] = ["cell", "value", "withdrawn", "tx", "asof", "issued", "licence", "summary", "source"];
 
-/// Refuses a class, function or formula line with a member that is not read, by name: a misspelt one (`bonud`) passed
-/// over would define something else than was written. A line of another kind is not looked at. Unreleased.
-pub fn check_definition_line(line: &Value) -> Result<(), String> {
-    let Some(members) = line.as_object() else { return Ok(()) };
-    let named = |k: &str| line.get(k).and_then(Value::as_str).is_some();
-    // As a line is told from the others: a class first, then a descriptor by itself, which is no definition line.
-    let Some((kind, known)) = DEFINITION_LINES
-        .iter()
-        .find(|(k, _)| named(k))
-        .filter(|(k, _)| *k == "class" || line.get("descriptor").is_none())
-    else {
-        return Ok(());
-    };
-    let Some((k, _)) = members.iter().find(|(k, _)| !known.contains(&k.as_str())) else { return Ok(()) };
-    let near = known.iter().find(|x| near(x, k)).map(|x| format!(" (did you mean {x}?)")).unwrap_or_default();
-    Err(format!(
-        "a {kind} line has no member {k}{near}: it has {}. Words about a function or a class go in a catalog line",
-        known.join(", ")
-    ))
-}
-
 /// Whether two member names are a slip apart: at most two letters changed, left out, put in or swapped, and most the same.
 fn near(a: &str, b: &str) -> bool {
     let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
@@ -1005,36 +988,161 @@ fn near(a: &str, b: &str) -> bool {
     row[b.len()] <= 2 && row[b.len()] * 2 < a.len()
 }
 
-/// The members of a file's cell lines that are not read, each with how many lines have it and where the first is: a warning
-/// for each name, never a refusal. Unreleased.
+/// The members that say what a definition or a line is: on a line that does not read it, one of them is refused, since what is
+/// defined would be another thing than was written.
+const DEFINING: [&str; 26] = [
+    "applies_from",
+    "args",
+    "bound",
+    "catalog",
+    "cell",
+    "class",
+    "close",
+    "code",
+    "descriptor",
+    "extent",
+    "formula",
+    "function",
+    "implements",
+    "inputs",
+    "keys",
+    "methods",
+    "order",
+    "parent",
+    "returns",
+    "signature",
+    "since",
+    "source",
+    "steward",
+    "stored",
+    "test",
+    "view",
+];
+
+/// The members of an inline method of a class line ([`Planner::inline_methods`]).
+const INLINE_METHOD: [&str; 4] = ["stored", "formula", "signature", "applies_from"];
+
+/// Whether a member that `known` does not have is refused, with why: a slip of a known one, or one that says what is defined.
+/// Any other (`description`, `note`) is told only.
+fn refused_member(what: &str, known: &[&str], k: &str) -> Option<String> {
+    // Close to `descriptor`, and a word of its own.
+    let near = if k == "description" { None } else { known.iter().find(|x| near(x, k)) };
+    if near.is_none() && !DEFINING.contains(&k) {
+        return None;
+    }
+    let near = near.map(|x| format!(" (did you mean {x}?)")).unwrap_or_default();
+    Some(format!("{what} has no member {k}{near}: it has {}", known.join(", ")))
+}
+
+/// The members of a file's lines that are not read, each with how many places have it and where the first is: a warning for each
+/// name, never a refusal. Unreleased.
 #[derive(Clone, Debug, Default)]
-pub struct UnreadMembers(BTreeMap<String, (usize, String)>);
+pub struct UnreadMembers(BTreeMap<String, Unread>);
+
+/// How many places have a member that is not read, the first of them, and what they are (`None`: of more than one kind).
+#[derive(Clone, Debug)]
+struct Unread {
+    places: usize,
+    first: String,
+    what: Option<&'static str>,
+}
 
 impl UnreadMembers {
-    /// Looks at one cell line; `place` says where it is.
-    pub fn see(&mut self, line: &Value, place: impl Fn() -> String) {
-        for (k, _) in line.as_object().into_iter().flatten().filter(|(k, _)| !CELL_LINE.contains(&k.as_str())) {
+    /// Takes the members that are not read out of a cell, class, function or formula line, and of a class line's inline methods, and
+    /// notes them; `place` says where the line is. A line of another kind is left as it is. The refusal of a definition's member
+    /// that is a slip of a known one (`bonud`), or that says what is defined where the line does not read it (`applies_from`
+    /// on a formula line).
+    pub fn take(&mut self, line: &mut Value, place: impl Fn() -> String) -> Result<(), String> {
+        if is_cell_line(line) {
+            return self.keep(line, "cell line", &CELL_LINE, false, &place);
+        }
+        let named = |k: &str| line.get(k).and_then(Value::as_str).map(str::to_string);
+        // As a line is told from the others: a class first, then a descriptor by itself, which is no definition line.
+        let Some((name, (kind, known))) = DEFINITION_LINES
+            .iter()
+            .find_map(|d| Some((named(d.0)?, d)))
+            .filter(|(_, (k, _))| *k == "class" || line.get("descriptor").is_none())
+        else {
+            return Ok(());
+        };
+        let what = match *kind {
+            "class" => "class line",
+            "function" => "function line",
+            _ => "formula line",
+        };
+        self.keep(line, what, known, true, &place)?;
+        if *kind != "class" {
+            return Ok(());
+        }
+        let Some(Value::Object(methods)) = member_mut(line, "descriptor").and_then(|d| member_mut(d, "methods")) else {
+            return Ok(());
+        };
+        for (m, v) in methods {
+            // One with neither form is refused as it is, where the methods are read.
+            if v.get("stored").is_some() || v.get("formula").is_some() {
+                let at = || format!("{}, {name}/{m}", place());
+                self.keep(v, "inline method", &INLINE_METHOD, true, &at).map_err(|e| format!("{name}/{m}: {e}"))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Takes the members of `of` that `known` does not have; `refuse`: a slip or a defining one is refused.
+    fn keep(
+        &mut self,
+        of: &mut Value,
+        what: &'static str,
+        known: &[&str],
+        refuse: bool,
+        place: &dyn Fn() -> String,
+    ) -> Result<(), String> {
+        let Value::Object(members) = of else { return Ok(()) };
+        if members.iter().all(|(k, _)| known.contains(&k.as_str())) {
+            return Ok(());
+        }
+        for (k, _) in members.iter().filter(|(k, _)| !known.contains(&k.as_str())) {
+            if let Some(why) = refuse
+                .then(|| refused_member(&format!("a{} {what}", if what.starts_with('i') { "n" } else { "" }), known, k))
+                .flatten()
+            {
+                return Err(why);
+            }
             match self.0.get_mut(k) {
-                Some((n, _)) => *n += 1,
+                Some(u) => {
+                    u.places += 1;
+                    u.what = u.what.filter(|w| *w == what);
+                }
                 None => {
-                    self.0.insert(k.clone(), (1, place()));
+                    self.0.insert(k.clone(), Unread { places: 1, first: place(), what: Some(what) });
                 }
             }
         }
+        members.retain(|(k, _)| known.contains(&k.as_str()));
+        Ok(())
     }
 
     /// The warnings, by name.
     pub fn warnings(&self) -> Vec<String> {
-        let one = |(k, (n, first)): (&String, &(usize, String))| {
-            let (lines, have) = if *n == 1 { ("cell line", "has") } else { ("cell lines", "have") };
-            format!("{n} {lines} {have} the member {k}, which is not read (the first: {first})")
+        let one = |(k, u): (&String, &Unread)| {
+            let (s, have) = if u.places == 1 { ("", "has") } else { ("s", "have") };
+            format!(
+                "{} {}{s} {have} the member {k}, which is not read (the first: {})",
+                u.places,
+                u.what.unwrap_or("place"),
+                u.first
+            )
         };
         self.0.iter().map(one).collect()
     }
 }
 
-/// The members of an inline method of a class line ([`Planner::inline_methods`]).
-const INLINE_METHOD: [&str; 4] = ["stored", "formula", "signature", "applies_from"];
+/// The member `k` of an object, to change.
+fn member_mut<'v>(v: &'v mut Value, k: &str) -> Option<&'v mut Value> {
+    match v {
+        Value::Object(m) => m.iter_mut().find(|(x, _)| x == k).map(|(_, y)| y),
+        _ => None,
+    }
+}
 
 impl<S: Store + ?Sized> Planner<'_, S> {
     fn callers(&self) -> Callers<'_, S> {
@@ -1048,13 +1156,13 @@ impl<S: Store + ?Sized> Planner<'_, S> {
         for (n, text) in lines {
             let n = *n;
             match json::parse(text.as_bytes()).map_err(|e| PublishError::at(n, e.to_string())) {
-                Ok(v) if is_cell_line(&v) => {
+                Ok(mut v) if is_cell_line(&v) => {
                     // The reserved paths (CONTRACT-0.4.9 H8), as for any other line.
                     if let Some(name) = v.get("cell").and_then(|c| c.get("fn")).and_then(Value::as_str) {
                         crate::reserved::check_for(self.ctx.host, name, None, self.ctx.job)
                             .map_err(|e| PublishError::at(n, e))?;
                     }
-                    self.unread.see(&v, || format!("line {n}"));
+                    self.unread.take(&mut v, || format!("line {n}")).map_err(|e| PublishError::at(n, e))?;
                     cells.push((n, v));
                     if cells.len() == CHUNK {
                         self.plan_cells(std::mem::take(&mut cells))?;
@@ -1064,7 +1172,7 @@ impl<S: Store + ?Sized> Planner<'_, S> {
                     // The cells before this line are checked first: a failure of either is the
                     // file's first.
                     self.plan_cells(std::mem::take(&mut cells))?;
-                    self.plan_line(n, &other?)?;
+                    self.plan_line(n, other?)?;
                 }
             }
         }
@@ -1072,16 +1180,20 @@ impl<S: Store + ?Sized> Planner<'_, S> {
     }
 
     /// One line that is not a cell (the dispatch of the lines before cells, as it was).
-    fn plan_line(&mut self, n: usize, v: &Value) -> Result<(), PublishError> {
+    fn plan_line(&mut self, n: usize, mut line: Value) -> Result<(), PublishError> {
         let err = |d: String| PublishError::at(n, d);
         // The reserved paths (CONTRACT-0.4.9 H8): a name a line gives is checked before anything else of it. The
         // file is written by the mesh's own key, which takes no key namespace's name.
-        let named =
-            v.get("class").or_else(|| v.get("function")).or_else(|| v.get("formula")).or_else(|| v.get("catalog"));
+        let named = line
+            .get("class")
+            .or_else(|| line.get("function"))
+            .or_else(|| line.get("formula"))
+            .or_else(|| line.get("catalog"));
         if let Some(name) = named.and_then(Value::as_str) {
             crate::reserved::check_for(self.ctx.host, name, None, self.ctx.job).map_err(err)?;
         }
-        check_definition_line(v).map_err(err)?;
+        self.unread.take(&mut line, || format!("line {n}")).map_err(err)?;
+        let v = &line;
         if let Some(name) = v.get("class").and_then(Value::as_str) {
             self.class_line(n, name, v)?;
         } else if let Some(d) = v.get("descriptor") {
@@ -1271,13 +1383,6 @@ impl<S: Store + ?Sized> Planner<'_, S> {
                 }
                 Value::Object(o) => {
                     let get = |k: &str| o.iter().find(|(x, _)| x == k).map(|(_, y)| y);
-                    // Every member is read or refused: a misspelt one passed over would change what is defined.
-                    if let Some((k, _)) = o.iter().find(|(k, _)| !INLINE_METHOD.contains(&k.as_str())) {
-                        return Err(err(format!(
-                            "{fq}: an inline method has no member {k:?}: it is {{\"stored\": <signature>}} or {{\"formula\": \
-                             <source>, \"signature\": <signature>, \"applies_from\"?: <day>}}"
-                        )));
-                    }
                     match (get("applies_from"), get("formula")) {
                         (None, _) => {}
                         (Some(Value::String(d)), Some(_)) => days.push((m.clone(), d.clone())),
@@ -1295,7 +1400,9 @@ impl<S: Store + ?Sized> Planner<'_, S> {
                         }
                         _ => {
                             return Err(err(format!(
-                                "{fq}: a method is a function hash, {{\"stored\": <signature>}} or {{\"formula\": <source>, \"signature\": <signature>}}"
+                                "{fq}: a method is a function hash, {{\"stored\": <signature>}} or {{\"formula\": <source>, \"signature\": \
+                                 <signature>, \"applies_from\"?: <day>}}; this one has {}",
+                                o.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>().join(", ")
                             )))
                         }
                     }
@@ -2100,7 +2207,8 @@ fn overlay_of(ops: &[Op]) -> Result<Overlay, PublishError> {
 /// (a cell that is not stored is `error`), and the file is never refused for them (spec 7.2: a stored
 /// function's tests are source-conformance tests). A method rebuilt for a subclass (`rebuilt`, 16.3) needs no
 /// tests, since its text is its parent's; the tests it has must pass and are held. Returns the rows of the tests to hold (the file's
-/// and the held ones of those functions).
+/// and the held ones of those functions). A computed function that the file has tests of and does not define goes to `warnings`:
+/// they are not run.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn check_tests<S: Store + ?Sized>(
     store: &S,
@@ -2111,6 +2219,7 @@ pub(crate) fn check_tests<S: Store + ?Sized>(
     host: &str,
     now: &str,
     checked: bool,
+    warnings: &mut Vec<String>,
 ) -> Result<Vec<RowWrite>, PublishError> {
     let mut file_tests: Vec<(usize, TestSpec, String)> = Vec::new();
     for (n, spec) in tests {
@@ -2146,8 +2255,14 @@ pub(crate) fn check_tests<S: Store + ?Sized>(
         let mut run = testrun::Run::new(store, overlay, now);
         let built = run.built(name, hash).map_err(|e| PublishError::at(*line, format!("{name}: {}", e.0)))?;
         // A computed function this file does not define keeps its behaviour: its tests are neither
-        // checked nor stored here (as before stored functions' tests were held).
+        // checked nor stored here (as before stored functions' tests were held), which is told.
         if built.compiled.is_some() && !formulas.iter().chain(rebuilt).any(|f| &f.2 == hash) {
+            let (s, are) = if own.len() == 1 { ("", "is") } else { ("s", "are") };
+            warnings.push(format!(
+                "{} test{s} of {name} {are} not run and not kept (the first: line {line}): this file does not define it. Put its \
+                 definition, as it is, in the same file",
+                own.len()
+            ));
             continue;
         }
         // A computed function's held tests are all run (its coverage is of all of them); a stored function's
@@ -2340,9 +2455,11 @@ fn planned_lines<S: Store + ?Sized>(
     // The tests of the file's computed functions, run over the store and the file's own writes:
     // refused before anything is written (Build 2 Part 3, D8).
     let overlay = overlay_of(&ops)?;
-    let rows = check_tests(store, &overlay, &tests, &formulas, &rebuilt, host, &now, checked)?;
+    let mut unrun = Vec::new();
+    let rows = check_tests(store, &overlay, &tests, &formulas, &rebuilt, host, &now, checked, &mut unrun)?;
     let (mut out, written) = write_ops(store, &ops)?;
     out.warnings.extend(unread.warnings());
+    out.warnings.extend(unrun);
     for (name, old, class) in &replaced {
         // The file is written: a warning that cannot be worked out is told to the log and refuses nothing.
         match list_warnings(store, name, old, class) {
