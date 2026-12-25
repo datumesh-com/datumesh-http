@@ -8,6 +8,9 @@
   was kept and `c` was never asked for again. Now what the figure reads today counts. Asked of the engine only when an input the
   receipt cites has another value now; what was found is kept until something under the answer is written. Needs the engine's repair
   of kept figures as well.
+- **Fixed: after a restart, held figures over another mesh's cells were not checked against it** until some cell of another mesh was
+  imported again. The first answer after a start now asks the other mesh; when it cannot be reached, the answer is what it is for
+  any cell whose time has passed.
 
 ## Unreleased: several figures under one change
 

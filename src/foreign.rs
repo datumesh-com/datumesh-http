@@ -276,7 +276,7 @@ impl Foreign {
             key_refetch: config.ttl.key_refetch,
             mesh_ttl: config.ttl.mesh_doc,
         };
-        Foreign {
+        let foreign = Foreign {
             engine: std::sync::OnceLock::new(),
             budget: config.budget,
             store,
@@ -297,7 +297,13 @@ impl Foreign {
             fetches: Default::default(),
             failures: Default::default(),
             imported: Default::default(),
-        }
+        };
+        // A mesh started again over its store may hold cells of other meshes from before: what it imports puts their
+        // host's key document in the store.
+        let holds = foreign.enabled
+            && foreign.store.namespaces().map_or(true, |all| all.iter().any(|n| foreign.is_foreign(&n.host)));
+        foreign.any.store(holds, std::sync::atomic::Ordering::Release);
+        foreign
     }
 
     /// The client it fetches and checks with.
@@ -354,7 +360,8 @@ impl Foreign {
         Ok(())
     }
 
-    /// Whether any foreign cell was ever imported (lineage checks are skipped otherwise).
+    /// Whether any foreign cell may be held (lineage checks are skipped otherwise): one was imported, or the store had the
+    /// key document of another mesh when this one started.
     pub fn any_cells(&self) -> bool {
         self.any.load(std::sync::atomic::Ordering::Acquire)
     }
