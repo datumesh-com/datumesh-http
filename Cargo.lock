@@ -471,8 +471,7 @@ dependencies = [
 [[package]]
 name = "datumesh-engine"
 version = "0.8.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2fde0b038d3a94201c12d46eb7e2b0590cf14524c6d2335cb97463a5776426ec"
+source = "git+https://github.com/datumesh-com/datumesh-engine?rev=73e37958888ff92519fad54e63743246abed5923#73e37958888ff92519fad54e63743246abed5923"
 dependencies = [
  "datumesh-core 0.4.0",
  "datumesh-store",
@@ -525,8 +524,7 @@ dependencies = [
 [[package]]
 name = "datumesh-store"
 version = "0.8.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8434c8a04400e2f3264fed0fb502a66a9aeb0b67cb33378c499534087565cb73"
+source = "git+https://github.com/datumesh-com/datumesh-store?rev=87ee3cc8f150994c34ff7e3668fbb94da46f0e89#87ee3cc8f150994c34ff7e3668fbb94da46f0e89"
 dependencies = [
  "datumesh-core 0.4.0",
  "postgres",
