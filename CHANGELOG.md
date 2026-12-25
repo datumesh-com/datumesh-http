@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased: whether held figures are right
+
+- **`datumesh-mesh check-figures`** (provisional), for the operator: each figure of a sample, or every one, is answered as a request would
+  be today and worked out anew from the recorded cells alone, and every difference is named, with the lowest figure where it begins. It
+  writes nothing and asks no other mesh. Exit 0, 1 (a figure differs) or 2 (not done). The module `check_figures` is the same for
+  datumesh-local. Needs datumesh-store's `held_figures` and datumesh-engine's `check_figures`.
+
 ## Unreleased: the cells of other meshes behind an answer
 
 - **Fixed: a figure whose way had moved to another mesh's cell stayed old.** Before an answer is given, the cells of other meshes

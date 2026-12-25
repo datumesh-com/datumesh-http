@@ -59,6 +59,11 @@
 //!                                descriptors, names and receipts, checked and written when every
 //!                                check passes; prints the result as one JCS line (exit 1 with the
 //!                                refusal on stderr). The owned namespaces are DATUMESH_NAMESPACES
+//! datumesh-mesh check-figures [<function or cell>...] [--sample <n> | --all] [--seed <s>] [--seconds <t>] [--json]
+//!                                whether held figures are what the recorded cells give: each is answered as a request
+//!                                would be today, and worked out anew with nothing held read. Writes nothing and asks no
+//!                                other mesh; takes serve's environment. Exit 0: all equal; 1: one differs; 2: not done.
+//!                                A sample of 100 when neither --sample nor --all is given
 //! datumesh-mesh openapi          print the OpenAPI document
 //! datumesh-mesh health [url]     exit 0 when GET <url> (default http://127.0.0.1:8080/health,
 //!                                or DATUMESH_LISTEN's) answers 200: a container health check
@@ -112,6 +117,7 @@ fn main() {
         Some("keygen") => keygen(&args),
         Some("validate") => validate(&args),
         Some("declare") => declare(&args),
+        Some("check-figures") => check_figures(&args[1..]),
         Some("publish-stored") => {
             let file = args.get(1).unwrap_or_else(|| fail("publish-stored <file.jsonl> [--backfill]"));
             let host = std::env::var("DATUMESH_HOST").unwrap_or_else(|_| fail("DATUMESH_HOST is not set"));
@@ -206,7 +212,7 @@ fn main() {
             println!("{}", datumesh_http::openapi().to_pretty_json().unwrap_or_default());
         }
         Some(other) => fail(format!(
-            "unknown command {other} (serve, migrate, keygen, declare, validate, apikey, publish-stored, rerun-tests, catalog-build, import-signed, import-vectors, openapi, health)"
+            "unknown command {other} (serve, migrate, keygen, declare, check-figures, validate, apikey, publish-stored, rerun-tests, catalog-build, import-signed, import-vectors, openapi, health)"
         )),
     }
 }
@@ -308,6 +314,39 @@ fn keygen(args: &[String]) {
         s.put_namespace(&host, &doc, &now).unwrap_or_else(|e| fail(e));
         println!("published in the key document of {host} from {from}");
     }
+}
+
+/// `check-figures` (provisional), for the operator: see [`datumesh_http::check_figures`]. Exit 2 when it could not be done,
+/// so that 1 always means a figure that differs.
+fn check_figures(args: &[String]) {
+    let stop = |msg: String| -> ! {
+        eprintln!("datumesh-mesh: check-figures: {msg}");
+        std::process::exit(2);
+    };
+    let (mut options, words, json) = datumesh_http::check_figures::parse(args).unwrap_or_else(|e| stop(e));
+    let mut config = Config::from_env().unwrap_or_else(|e| stop(e.to_string()));
+    // Nothing is written: no cell of another mesh is fetched, and no test case installed.
+    config.cross_mesh = false;
+    config.test_cells = false;
+    let key_file = std::env::var("DATUMESH_KEY_FILE").unwrap_or_else(|_| stop("DATUMESH_KEY_FILE is not set".into()));
+    let store: Arc<dyn Store + Send + Sync> = Arc::new(store(2));
+    let mut b = Mesh::builder(config, store).signing_key_file(&key_file);
+    if let Ok(l) = std::env::var("DATUMESH_LICENCE") {
+        b = b.licence(l);
+    }
+    if let Ok(f) = std::env::var("DATUMESH_FUEL") {
+        b = b.fuel(f.parse().unwrap_or_else(|_| stop("DATUMESH_FUEL: a number".into())));
+    }
+    let mesh = b.build().unwrap_or_else(|e| stop(e.to_string()));
+    let now = SystemClock.now();
+    options.name(&mesh, &now, &words).unwrap_or_else(|e| stop(e));
+    let report =
+        datumesh_http::check_figures::check(mesh.engine(), &**mesh.store(), &now, &options).unwrap_or_else(|e| stop(e));
+    match json {
+        true => println!("{}", String::from_utf8_lossy(&report.to_value().to_jcs())),
+        false => print!("{}", report.to_text()),
+    }
+    std::process::exit(report.code());
 }
 
 fn declare(args: &[String]) {
