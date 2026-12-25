@@ -453,6 +453,11 @@ async fn b9_describe_finds_the_objects_of_a_class_with_from() {
         .unwrap_or_else(|e| panic!("{e}"));
     let ch = class_hash(&lite, &c);
     let m = build_served(lite, None, |_| {}).await;
+    // The index covers only classes the mesh has heard of (src/describe.rs, "Known objects"): a class published by another
+    // process is unknown until a request names it. So ask `/describe/<class>` first (corrected 25 Dec, tests unreleased: the
+    // test, not the code), then poll while the answer is 503 or the "not in the object index yet" 404.
+    let (st, body) = m.raw(&format!("/describe/{}", call_path(&c))).await;
+    assert_eq!(st, 200, "{}", String::from_utf8_lossy(&body));
     for key in ["ka", "kb"] {
         let id = object_id(&c, &ch, key);
         for what in [id.clone(), id[..12].to_string()] {
@@ -460,7 +465,7 @@ async fn b9_describe_finds_the_objects_of_a_class_with_from() {
             for _ in 0..60 {
                 let (st, body) = m.raw(&format!("/describe/{}", call_path(&what))).await;
                 last = (st, String::from_utf8_lossy(&body).into_owned());
-                if st != 503 {
+                if st != 503 && !(st == 404 && last.1.contains("not in the object index yet")) {
                     break;
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(500)).await;
