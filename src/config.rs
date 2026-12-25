@@ -30,6 +30,19 @@ pub fn barrier_timeout_of(v: Option<String>) -> Result<Duration, ConfigError> {
         },
     }
 }
+/// The default of `DATUMESH_KEPT_MB`: the megabytes of answers and lists the engine keeps between requests.
+pub const DEFAULT_KEPT_MB: usize = 256;
+
+/// `DATUMESH_KEPT_MB`: a whole number of megabytes (1 MB = 1,048,576 bytes), 0 keeping nothing (default 256).
+pub fn kept_mb_of(v: Option<String>) -> Result<usize, ConfigError> {
+    match v {
+        None => Ok(DEFAULT_KEPT_MB),
+        Some(v) => v.parse::<usize>().ok().filter(|n| n.checked_mul(1 << 20).is_some()).ok_or_else(|| {
+            ConfigError::new("DATUMESH_KEPT_MB", format!("not a whole number of megabytes (0 keeps nothing): {v}"))
+        }),
+    }
+}
+
 /// The default size of the blocking pool, which is the concurrency limit of evaluation and
 /// store access (see the crate documentation for why).
 pub const DEFAULT_POOL_SIZE: usize = 32;
