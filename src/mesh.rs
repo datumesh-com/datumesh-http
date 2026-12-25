@@ -1343,6 +1343,12 @@ impl Inner {
                     let Some(info) = self.receipt_info(&bytes) else {
                         return envelope::error_answer_reply(ErrorCode::EvalUnavailable, Some(&target.bound.fn_hash));
                     };
+                    // A stored value recorded before the rule of 8.1, of another type than its function's: not served.
+                    let declared = target.bound.descriptor.signature.returns.ty;
+                    if stored && info.parsed.value().ty() != declared {
+                        tracing::warn!(target: "datumesh_http", cell = target.rest(), receipt = %info.hash, declared = declared.as_str(), "a stored value of another type than its function's");
+                        return envelope::error_answer_reply(ErrorCode::ReturnType, Some(&target.bound.fn_hash));
+                    }
                     if attempt < 2 {
                         match self.foreign.refresh_deps_counted(&info.hash, a, Some(&self.metrics)) {
                             Ok(true) => {

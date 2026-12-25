@@ -1451,6 +1451,9 @@ impl<S: Store + ?Sized> Planner<'_, S> {
                     )));
                 }
             }
+            // A value is of its function's type (8.1): refused before anything is written.
+            datumesh_core::check_return_value(&d, &scalar)
+                .map_err(|e| err(format!("{}: {}: {}", cell_text(name, &args), e.code(), e.detail())))?;
             (Some(scalar), blob)
         };
         let cell = Cell { ns: ns.to_string(), fn_name: f.to_string(), fn_hash, args };
@@ -1517,6 +1520,19 @@ impl<S: Store + ?Sized> Planner<'_, S> {
         self.ops.push(Op::Cell { tx: s.tx, id: s.id, receipt: s.receipt, blob: s.blob, version });
         Ok(())
     }
+}
+
+/// A cell as a refusal names it: `name(arg: value, ...)`.
+pub(crate) fn cell_text(name: &str, args: &Args) -> String {
+    let args: Vec<String> = args
+        .iter()
+        .map(|(k, a)| match a {
+            Arg::Value(Scalar::String(t)) => format!("{k}: \"{}\"", t.replace('"', "\"\"")),
+            Arg::Value(v) => format!("{k}: {}", v.lexical()),
+            Arg::Slice => format!("{k}: *"),
+        })
+        .collect();
+    format!("{name}({})", args.join(", "))
 }
 
 /// Whether `name` is the lookup method of its class (`<class>/<m>`, D93), as the class `name`'s prefix means now.

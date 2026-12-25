@@ -14,6 +14,18 @@ Requires the unreleased datumesh-core and datumesh-formula of the class layer.
   `Store::class_bindings_from`.
 - **`describe` of a class** carries `rebuilt_from`, read off the stored descriptors.
 
+## Unreleased: a value is of its function's type (SPEC 8.1; provisional)
+
+- **A silent wrong figure is gone.** A number recorded in a function that returns a string compared equal to every string.
+  `publish-stored`, a bundle's import (`import-signed`, `POST /bundles`), the catalogue build and the import of another
+  mesh's cells now refuse a value whose type is not its function's declared one (`E_RETURN_TYPE`), and, where the return
+  declares `classes`, one that is not the key of an object of one of them (`E_KEY_ENCODING`), naming the cell. Nothing of a
+  refused file is written.
+- **A value recorded before** is not served and not evaluated with: `/cell`, `/cells`, `/slice`, `/x/interval` and a formula
+  that reads it answer `E_RETURN_TYPE`. Its correction, a new version of the right type, answers as any version does.
+- **Another mesh's cell with such a version in its history is refused whole**: to leave the version out would let the one
+  before it answer for its time.
+
 ## Unreleased: a slice of a computed method
 
 - **`GET /slice` answers a computed method's slice** when its definition lists the ids of the open arguments (`extent`,

@@ -648,6 +648,7 @@ fn import_with<S: Store + ?Sized>(
     }
 
     // 5. Receipt.
+    let mut functions: BTreeMap<String, FunctionDescriptor> = BTreeMap::new();
     for (rb, r) in &receipts {
         if r.is_computed() {
             return Err(BundleError::Receipt(format!("{}: a computed receipt is not imported", r.hash())));
@@ -664,6 +665,21 @@ fn import_with<S: Store + ?Sized>(
             let why = out.error().map(|e| e.to_string()).unwrap_or_else(|| "does not verify".into());
             return Err(BundleError::Receipt(format!("{}: {why}", r.hash())));
         }
+        // A value is of its function's type (8.1).
+        let Some(value) = r.receipt.as_ref().map(|r| r.value()) else { continue };
+        if !functions.contains_key(fh) {
+            let bytes = match descriptors.get(fh) {
+                Some(b) => Some(b.clone()),
+                None => store.descriptor(fh).map(|b| b.into_owned()),
+            };
+            let bytes = bytes.ok_or_else(|| BundleError::Descriptor(format!("{fname}: no descriptor {fh}")))?;
+            let fd = FunctionDescriptor::from_json(&bytes).map_err(|e| BundleError::Descriptor(e.to_string()))?;
+            functions.insert(fh.clone(), fd);
+        }
+        datumesh_core::check_return_value(&functions[fh], value).map_err(|e| {
+            let cell = crate::publish::cell_text(&fname, &r.cell().args);
+            BundleError::Receipt(format!("{}: {cell}: {}: {}", r.hash(), e.code(), e.detail()))
+        })?;
     }
 
     // 6. TxInFuture.

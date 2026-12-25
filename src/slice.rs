@@ -299,13 +299,15 @@ impl Inner {
     }
 
     /// One page of `n` members of `slice` as of `a`, after `after` (a sort key), and whether more follow (the store's
-    /// slice pages, CONTRACT-0.5.1 H1: `n + 1` members are read, never the whole slice).
+    /// slice pages, CONTRACT-0.5.1 H1: `n + 1` members are read, never the whole slice). A member of another type than the
+    /// function's, `ty` (8.1, recorded before that rule), fails the page: `E_RETURN_TYPE`.
     fn page_of(
         &self,
         slice: &Slice,
         a: &str,
         after: Option<&[u8]>,
         n: usize,
+        ty: datumesh_core::Type,
     ) -> Result<(Vec<SliceValue>, bool), ErrorCode> {
         let read = if slice.is_version_slice() {
             // A version slice has no key order to page by: its first page only.
@@ -322,6 +324,10 @@ impl Inner {
         })?;
         let more = m.len() > n;
         m.truncate(n);
+        if let Some(bad) = m.iter().find(|x| x.value.ty() != ty) {
+            tracing::warn!(target: "datumesh_http", cell = %bad.version.cell_id, receipt = %bad.version.receipt_hash, declared = ty.as_str(), "a stored value of another type than its function's");
+            return Err(ErrorCode::ReturnType);
+        }
         Ok((m, more))
     }
 
@@ -395,6 +401,7 @@ impl Inner {
         if target.bound.descriptor.lang != "stored" {
             return Err((slice, a));
         }
+        let ty = target.bound.descriptor.signature.returns.ty;
         let open = open_args(target);
         let cache = if target.asof().is_some_and(|x| x <= now) {
             Cache::Immutable
@@ -441,7 +448,7 @@ impl Inner {
             // One row a member, in key order: its key arguments, its value and its tx. At most `limit` rows, else the
             // whole slice up to the bound; with a `limit` and more members, a `Link` to the next page (H2).
             let n = self.whole_slice_page(q);
-            let (members, more) = match self.page_of(&slice, &a, after.as_deref(), n) {
+            let (members, more) = match self.page_of(&slice, &a, after.as_deref(), n, ty) {
                 Ok(x) => x,
                 Err(c) => return Ok(envelope::error_reply(c)),
             };
@@ -460,7 +467,7 @@ impl Inner {
         }
         if q.form == Form::Arrow {
             let n = self.whole_slice_page(q);
-            let (members, more) = match self.page_of(&slice, &a, after.as_deref(), n) {
+            let (members, more) = match self.page_of(&slice, &a, after.as_deref(), n, ty) {
                 Ok(x) => x,
                 Err(c) => return Ok(envelope::error_reply(c)),
             };
@@ -492,7 +499,7 @@ impl Inner {
             };
         }
         let limit = q.limit.unwrap_or(self.config.slice_page).clamp(1, crate::config::MAX_SLICE_PAGE);
-        let (members, more) = match self.page_of(&slice, &a, after.as_deref(), limit) {
+        let (members, more) = match self.page_of(&slice, &a, after.as_deref(), limit, ty) {
             Ok(x) => x,
             Err(c) => return Ok(envelope::error_reply(c)),
         };

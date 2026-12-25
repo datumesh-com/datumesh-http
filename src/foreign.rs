@@ -559,6 +559,21 @@ impl Foreign {
                 return Err(ForeignError::unavailable(format!("{name}: the other mesh's versions do not extend ours")));
             }
         }
+        // A value is of its function's type (8.1): the whole history is checked before any of it is written, so that a
+        // refused version never leaves the one before it standing as the answer.
+        if !chain.is_empty() {
+            let bytes = self
+                .store
+                .descriptor(&cell.fn_hash)
+                .ok_or_else(|| ForeignError::unavailable(format!("{name}: no descriptor {}", cell.fn_hash)))?;
+            let fd = crate::unrunnable::descriptor(&bytes).map_err(|e| ForeignError::new(e.code(), e.to_string()))?;
+            for (_, r) in &chain {
+                datumesh_core::check_return_value(&fd, r.value()).map_err(|e| {
+                    let at = crate::publish::cell_text(&name, &cell.args);
+                    ForeignError::new(e.code(), format!("{at}: the version of {}: {}", r.tx(), e.detail()))
+                })?;
+            }
+        }
         let added = !chain.is_empty();
         for (bytes, r) in &chain {
             self.ensure_namespace(r.signer_host())?;
