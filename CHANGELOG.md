@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased: several figures under one change
+
+- **`POST /whatif` takes `cells`** (provisional, SPEC 5.9), a list of at most 64 cells in place of `cell`, and answers each under the
+  same overrides and as of one instant: a list of `{envelope, request, status}` in the order asked. What they share is evaluated
+  once. Each has its own error, its own fuel and its own cost in the rate limit. A body with `cell` is answered as before.
+
 ## Unreleased: a long process
 
 - **The mesh's own caches have a limit in bytes** (`DATUMESH_KEPT_MB`, `MeshBuilder::kept_megabytes`). They were limited by
