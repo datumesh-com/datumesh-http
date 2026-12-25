@@ -403,7 +403,9 @@ async fn pages_with_a_cursor_over_a_thousand_members() {
         assert!(pages >= min_pages, "{query}: {pages} pages");
         assert_eq!(got, want, "{query}: every member once, in order");
         assert_eq!(left, 2, "{query}: what the pages left out adds up: {per_page:?}");
-        assert_eq!(per_page[0], 1, "{query}: the first page names the fault in its range: {per_page:?}");
+        // the default page (1,000) holds both L0100F and L0900N; limit=500 only the first
+        let first = if query.is_empty() { 2 } else { 1 };
+        assert_eq!(per_page[0], first, "{query}: the first page names the faults in its range: {per_page:?}");
     }
 }
 
