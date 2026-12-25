@@ -849,7 +849,7 @@ pub fn datumesh_http::publish::Published::fmt(&self, &mut core::fmt::Formatter<'
 impl core::marker::StructuralPartialEq for datumesh_http::publish::Published
 pub struct datumesh_http::publish::UnreadMembers(_)
 impl datumesh_http::publish::UnreadMembers
-pub fn datumesh_http::publish::UnreadMembers::see(&mut self, &datumesh_core::json::Value, impl core::ops::function::Fn() -> alloc::string::String)
+pub fn datumesh_http::publish::UnreadMembers::take(&mut self, &mut datumesh_core::json::Value, impl core::ops::function::Fn() -> alloc::string::String) -> core::result::Result<(), alloc::string::String>
 pub fn datumesh_http::publish::UnreadMembers::warnings(&self) -> alloc::vec::Vec<alloc::string::String>
 impl core::clone::Clone for datumesh_http::publish::UnreadMembers
 pub fn datumesh_http::publish::UnreadMembers::clone(&self) -> Self
@@ -857,7 +857,6 @@ impl core::default::Default for datumesh_http::publish::UnreadMembers
 pub fn datumesh_http::publish::UnreadMembers::default() -> Self
 impl core::fmt::Debug for datumesh_http::publish::UnreadMembers
 pub fn datumesh_http::publish::UnreadMembers::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub fn datumesh_http::publish::check_definition_line(&datumesh_core::json::Value) -> core::result::Result<(), alloc::string::String>
 pub fn datumesh_http::publish::list_warnings<S: datumesh_store::Store + ?core::marker::Sized>(&S, &str, &str, &datumesh_core::class::ClassDescriptor) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, alloc::string::String>
 pub fn datumesh_http::publish::publish_stored<S: datumesh_store::Store + ?core::marker::Sized>(&S, &datumesh_core::sign::SigningKey, &str, &std::path::Path) -> core::result::Result<datumesh_http::publish::Published, datumesh_http::publish::PublishError>
 pub fn datumesh_http::publish::publish_stored_checked<S: datumesh_store::Store + ?core::marker::Sized>(&S, &datumesh_core::sign::SigningKey, &str, &[alloc::string::String], &std::path::Path, &datumesh_http::publish::PublishOptions) -> core::result::Result<datumesh_http::publish::Published, datumesh_http::publish::PublishError>
