@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased: the cells of other meshes behind an answer
+
+- **Fixed: a figure whose way had moved to another mesh's cell stayed old.** Before an answer is given, the cells of other meshes
+  it rests on are fetched again when their time has passed. Which they are was read from the receipt, and a receipt says what a
+  value was first worked out from: with `if a then b else c`, where `a` changed and `c` (another mesh's) equalled `b`, the receipt
+  was kept and `c` was never asked for again. Now what the figure reads today counts. Asked of the engine only when an input the
+  receipt cites has another value now; what was found is kept until something under the answer is written. Needs the engine's repair
+  of kept figures as well.
+
 ## Unreleased: several figures under one change
 
 - **`POST /whatif` takes `cells`** (provisional, SPEC 5.9), a list of at most 64 cells in place of `cell`, and answers each under the

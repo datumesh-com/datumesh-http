@@ -51,16 +51,17 @@
 //! only the members read so far), cells of a foreign name's earlier bindings that were never
 //! imported while current, and `pending` answers from the other mesh (`E_INPUT_UNAVAILABLE`).
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use datumesh_core::{
     format_uri, keys_from_response, Args, Cell, CellRef, Error as CoreError, ErrorCode, FunctionDescriptor, KeyDoc,
-    MeshDoc, Receipt, Request, Scalar,
+    MeshDoc, Receipt, Request, Resolver, Scalar, Slice,
 };
-use datumesh_engine::{Budget, Clock, EvalError, FnBinding, Input, Inputs, Member, Runtime, SlicePattern};
-use datumesh_store::Store;
+use datumesh_engine::{Budget, Clock, Engine, EvalError, FnBinding, Input, Inputs, Member, Runtime, SlicePattern};
+use datumesh_store::{ChangeMarker, MemberSet, Store};
 
 use crate::client::{Client, ClientConfig};
 use crate::config::Config;
@@ -184,6 +185,37 @@ struct Confirmed {
     instant: String,
 }
 
+/// The foreign stored cells an answer rests on, as [`Foreign::foreign_deps`] found them, and what says that they are
+/// still those.
+#[derive(Clone)]
+struct Deps {
+    cells: Arc<Vec<Cell>>,
+    /// The store's change marker before they were looked for, with no writer open: with the same one, nothing was
+    /// written since.
+    marker: Option<ChangeMarker>,
+    /// The store's order number horizon then (0: not known).
+    seq: i64,
+}
+
+/// What an answer's lineage gives now (see [`Foreign::reads_now`]).
+struct Reads {
+    entries: Vec<String>,
+    /// Whether they are known to be what the figure reads now; else they are what its receipt cites.
+    sure: bool,
+}
+
+thread_local! {
+    /// The last failure to bring a foreign read up to date on this thread: an evaluation asked through
+    /// [`Resolver::evaluation`] says only that it failed.
+    static FAILED: RefCell<Option<ForeignError>> = const { RefCell::new(None) };
+}
+
+/// Notes a failure of a foreign read ([`FAILED`]) and gives it as an evaluation error.
+fn noted(e: ForeignError) -> EvalError {
+    FAILED.with(|f| *f.borrow_mut() = Some(e.clone()));
+    e.eval()
+}
+
 /// The cross-mesh resolver of a mesh: the [`Client`]'s fetches and checks, then the import
 /// into the store.
 pub struct Foreign {
@@ -204,7 +236,7 @@ pub struct Foreign {
     /// without a lock on every answer).
     dirty: std::sync::atomic::AtomicBool,
     any: std::sync::atomic::AtomicBool,
-    deps: Mutex<HashMap<String, Arc<Vec<Cell>>>>,
+    deps: Mutex<HashMap<String, Deps>>,
     /// The mesh's engine, once built (G6: a slice's members are rebuilt for `foreign_deps`); weak, as
     /// the engine holds this runtime.
     engine: std::sync::OnceLock<std::sync::Weak<datumesh_engine::Engine>>,
@@ -632,28 +664,51 @@ impl Foreign {
         Ok(())
     }
 
-    /// The foreign stored cells a receipt rests on, through its lineage in the store
-    /// (bounded; cached by receipt hash).
     /// Gives the foreign runtime the mesh's engine, once it is built (see the `engine` field).
     pub(crate) fn set_engine(&self, engine: std::sync::Weak<datumesh_engine::Engine>) {
         let _ = self.engine.set(engine);
     }
 
-    fn foreign_deps(&self, receipt_hash: &str, metrics: Option<&crate::metrics::Metrics>) -> Arc<Vec<Cell>> {
-        if let Some(d) = self.deps.lock().unwrap_or_else(|p| p.into_inner()).get(receipt_hash) {
-            return d.clone();
+    /// The foreign stored cells the answer of receipt `receipt_hash` rests on as of `asof` (`named`: a time the request
+    /// names, not now), through what it reads now ([`Foreign::reads_now`]), bounded.
+    ///
+    /// Kept by receipt while they stand: the same receipt can come to rest on other cells, when the figure is kept
+    /// because its value came out equal.
+    fn foreign_deps(
+        &self,
+        receipt_hash: &str,
+        asof: &str,
+        named: bool,
+        metrics: Option<&crate::metrics::Metrics>,
+    ) -> Result<Arc<Vec<Cell>>, ForeignError> {
+        let key = if named { format!("{receipt_hash} {asof}") } else { receipt_hash.to_string() };
+        // Before anything is read: what is written meanwhile is then seen by the next request.
+        let marker = self.store.change_marker().ok();
+        let kept = self.deps.lock().unwrap_or_else(|p| p.into_inner()).get(&key).cloned();
+        if let Some(d) = kept {
+            if self.deps_stand(&d, receipt_hash, asof, marker.as_ref()) {
+                return Ok(d.cells);
+            }
         }
+        // A writer still open may be counted in the marker and not be visible yet: such a marker is not kept.
+        let marker = marker.filter(|_| matches!(self.store.writers_in_flight(), Ok(None)));
+        let seq = self.store.seq_horizon().unwrap_or(0);
+        let engine = self.engine.get().and_then(std::sync::Weak::upgrade);
+        let deadline = Instant::now() + self.budget;
         let mut out = Vec::new();
         let mut seen = HashSet::new();
+        let mut sure = true;
         // Each entry carries the asof of the receipt that cites it: a slice's members are rebuilt as of it (G6).
         let mut todo: Vec<(String, Option<String>)> = vec![(receipt_hash.to_string(), None)];
-        let deadline = Instant::now() + self.budget;
-        let engine = self.engine.get().and_then(std::sync::Weak::upgrade);
         while let Some((h, citing)) = todo.pop() {
             if !seen.insert(h.clone()) || seen.len() > 100_000 {
                 continue;
             }
             if h.starts_with("slice:") {
+                // A list of this mesh's recorded cells rests on nothing foreign.
+                if self.stored_list(&h).is_some_and(|(s, _)| !self.is_foreign(&s.function_name())) {
+                    continue;
+                }
                 if let Some(e) = &engine {
                     let m = crate::manifest_route::members_for_reader(
                         &*self.store,
@@ -663,51 +718,200 @@ impl Foreign {
                         citing.as_deref(),
                         deadline,
                     );
-                    if let Some(m) = m {
-                        todo.extend(m.members().iter().map(|x| (x.clone(), citing.clone())));
+                    for x in m.iter().flat_map(|m| m.members()) {
+                        // The member as it is now: its own receipt may be another of the same value.
+                        let now = self.receipt_now(x, asof)?.map_or_else(|| x.clone(), |(h, _)| h);
+                        todo.push((now, citing.clone()));
                     }
                 }
                 continue;
             }
             let Some(bytes) = self.store.receipt(&h) else {
+                // Made by an evaluation that stores nothing: looked for again next time.
+                sure = false;
                 continue;
             };
             let Ok(r) = Receipt::from_json(&bytes) else { continue };
-            if self.is_foreign(&r.cell().ns) && r.inputs().is_empty() {
-                out.push(r.cell().clone());
+            if r.inputs().is_empty() {
+                if self.is_foreign(&r.cell().ns) {
+                    out.push(r.cell().clone());
+                }
+                continue;
+            }
+            let reads = self.reads_now(&r, asof, engine.as_deref(), metrics, deadline)?;
+            sure &= reads.sure;
+            let at = Some(r.asof().to_string());
+            todo.extend(reads.entries.into_iter().map(|x| (x, at.clone())));
+        }
+        let cells = Arc::new(out);
+        let mut deps = self.deps.lock().unwrap_or_else(|p| p.into_inner());
+        if sure {
+            if deps.len() > 100_000 {
+                deps.clear();
+            }
+            deps.insert(key, Deps { cells: cells.clone(), marker, seq });
+        } else {
+            deps.remove(&key);
+        }
+        Ok(cells)
+    }
+
+    /// Whether the cells found for an answer are still those it rests on: nothing was written since they were looked
+    /// for, or nothing its lineage names was (the engine's check, which names what the figure rests on now).
+    fn deps_stand(&self, d: &Deps, receipt_hash: &str, asof: &str, marker: Option<&ChangeMarker>) -> bool {
+        let (Some(then), Some(now)) = (&d.marker, marker) else { return false };
+        if then == now {
+            return true;
+        }
+        // The catalogue's counter moves with every name bound.
+        if then.catalogue != now.catalogue || d.seq <= 0 {
+            return false;
+        }
+        let Some(r) = self.store.receipt(receipt_hash).and_then(|b| Receipt::from_json(&b).ok()) else { return false };
+        let Ok(Some((v, Some(row)))) = self.store.held_check(&r.cell().id(), asof) else { return false };
+        // Current versions, whatever the asof: one more look is only slower.
+        v.receipt_hash == receipt_hash && self.store.high_water(&row.lineage, None).is_ok_and(|hw| hw.fn_seq <= d.seq)
+    }
+
+    /// Whether `name` means the function `fn_hash` as of `asof`.
+    fn means(&self, name: &str, fn_hash: &str, asof: &str) -> Result<bool, ForeignError> {
+        let now = self.store.resolve_name(name, asof);
+        Ok(now.map_err(|e| ForeignError::unavailable(format!("store: {e}")))?.as_deref() == Some(fn_hash))
+    }
+
+    /// The receipt that answers now, as of `asof`, for the cell of receipt `hash`, and whether its value is the one of
+    /// `hash` and its name still means its function; `None` when the cell has no answer in the store.
+    fn receipt_now(&self, hash: &str, asof: &str) -> Result<Option<(String, bool)>, ForeignError> {
+        let failed = |e: datumesh_store::Error| ForeignError::unavailable(format!("store: {e}"));
+        let read = |h: &str| self.store.receipt(h).and_then(|b| Receipt::from_json(&b).ok());
+        let Some(cited) = read(hash) else { return Ok(None) };
+        let id = cited.cell().id();
+        let found = match self.store.stored_asof(&id, asof).map_err(failed)? {
+            Some(v) => Some(v),
+            None => self.store.computed_asof(&id, asof).map_err(failed)?,
+        };
+        let Some(v) = found.filter(|v| !v.withdrawn) else { return Ok(None) };
+        // A name bound to another function since: the figure reads another cell under it (a pinned read is asked again,
+        // which is only slower).
+        if !self.means(&cited.cell().function_name(), &cited.cell().fn_hash, asof)? {
+            return Ok(Some((v.receipt_hash, false)));
+        }
+        if v.receipt_hash == hash {
+            return Ok(Some((v.receipt_hash, true)));
+        }
+        let same = read(&v.receipt_hash).is_some_and(|now| now.value() == cited.value());
+        Ok(Some((v.receipt_hash, same)))
+    }
+
+    /// What the computed figure of receipt `r` reads as of `asof`.
+    ///
+    /// A receipt says what its value was first worked out from. A figure whose value came out equal after a change keeps
+    /// it, though it may read other cells now (`if a then b else c`, `a` changed). While every input it cites has the
+    /// value it had, the figure reads those inputs, each at its receipt of now. Else the engine evaluates it once more,
+    /// unsigned: that says what it reads, and brings its foreign reads up to date on the way ([`CrossMesh`]).
+    fn reads_now(
+        &self,
+        r: &Receipt,
+        asof: &str,
+        engine: Option<&Engine>,
+        metrics: Option<&crate::metrics::Metrics>,
+        deadline: Instant,
+    ) -> Result<Reads, ForeignError> {
+        let cited = |sure| Reads { entries: r.inputs().to_vec(), sure };
+        let Some(engine) = engine else { return Ok(cited(false)) };
+        let mut entries = Vec::with_capacity(r.inputs().len());
+        let mut moved = false;
+        for i in r.inputs() {
+            if i.starts_with("slice:") {
+                moved = !self.list_stands(i, r.asof(), asof, engine, metrics, deadline)?;
+                entries.push(i.clone());
             } else {
-                let asof = Some(r.asof().to_string());
-                todo.extend(r.inputs().iter().map(|x| (x.clone(), asof.clone())));
+                match self.receipt_now(i, asof)? {
+                    Some((now, true)) => entries.push(now),
+                    _ => moved = true,
+                }
+            }
+            if moved {
+                break;
             }
         }
-        let d = Arc::new(out);
-        let mut deps = self.deps.lock().unwrap_or_else(|p| p.into_inner());
-        if deps.len() > 100_000 {
-            deps.clear();
+        if !moved {
+            return Ok(Reads { entries, sure: true });
         }
-        deps.insert(receipt_hash.to_string(), d.clone());
-        d
+        FAILED.with(|f| *f.borrow_mut() = None);
+        if let Some(entries) = engine.evaluation(r.cell(), asof).and_then(|e| e.lineage) {
+            return Ok(Reads { entries, sure: true });
+        }
+        // The other mesh was not reached: the answer is not known to be current, as for a cell the receipt cites.
+        match FAILED.with(|f| f.borrow_mut().take()) {
+            Some(e) => Err(e),
+            None => {
+                tracing::debug!(target: "datumesh_http", cell_id = %r.cell().id(), asof, "what a kept figure reads now is not known: its receipt's inputs are refreshed");
+                Ok(cited(false))
+            }
+        }
+    }
+
+    /// The list `entry` and its member-set row, when it is one of recorded cells and the row is held.
+    fn stored_list(&self, entry: &str) -> Option<(Slice, MemberSet)> {
+        let row = self.store.member_set(entry).ok().flatten()?;
+        let slice = Slice::from_json(&row.slice).ok()?;
+        let desc = crate::unrunnable::descriptor(&self.store.descriptor(slice.fn_hash())?).ok()?;
+        (desc.lang == "stored").then_some((slice, row))
+    }
+
+    /// Whether the list `entry`, cited by a receipt of `cited_at`, still has the members it had, with the same values.
+    fn list_stands(
+        &self,
+        entry: &str,
+        cited_at: &str,
+        asof: &str,
+        engine: &Engine,
+        metrics: Option<&crate::metrics::Metrics>,
+        deadline: Instant,
+    ) -> Result<bool, ForeignError> {
+        // Recorded cells: no version of the list since it was read.
+        if let Some((slice, row)) = self.stored_list(entry) {
+            let seq = self.store.slice_seq(&slice).map_err(|e| ForeignError::unavailable(format!("store: {e}")))?;
+            return Ok(asof >= row.asof.as_str()
+                && seq == row.seen_seq
+                && self.means(&slice.function_name(), slice.fn_hash(), asof)?);
+        }
+        // Worked-out cells: which they are follows from the definition or from the figure's other inputs.
+        let members =
+            crate::manifest_route::members_for_reader(&*self.store, engine, metrics, entry, Some(cited_at), deadline);
+        let Some(members) = members else { return Ok(false) };
+        for m in members.members() {
+            if !matches!(self.receipt_now(m, asof)?, Some((_, true))) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// Confirms the foreign cells an answer rests on, for an answer as of `asof`: those not
     /// confirmed within the TTL and confirmed before `asof` are fetched again. `Ok(true)` when
     /// versions were added (the caller answers again).
     pub fn refresh_deps(&self, receipt_hash: &str, asof: &str) -> Result<bool, ForeignError> {
-        self.refresh_deps_counted(receipt_hash, asof, None)
+        self.refresh_deps_counted(receipt_hash, asof, false, None)
     }
 
-    /// [`Foreign::refresh_deps`], counting the rebuilds it makes in `metrics` (the mesh's own calls).
+    /// [`Foreign::refresh_deps`], counting the rebuilds it makes in `metrics` (the mesh's own calls); `named`: `asof` is
+    /// one the request names.
     pub(crate) fn refresh_deps_counted(
         &self,
         receipt_hash: &str,
         asof: &str,
+        named: bool,
         metrics: Option<&crate::metrics::Metrics>,
     ) -> Result<bool, ForeignError> {
         if !self.any_cells() {
             return Ok(false);
         }
-        let mut added = false;
-        for cell in self.foreign_deps(receipt_hash, metrics).iter() {
+        let cells = self.foreign_deps(receipt_hash, asof, named, metrics)?;
+        // Looking for them may have imported versions already.
+        let mut added = self.dirty.load(std::sync::atomic::Ordering::Acquire);
+        for cell in cells.iter() {
             let stale = match self.cells.lock().unwrap_or_else(|p| p.into_inner()).get(&cell.id()) {
                 Some(c) => c.at.elapsed() >= self.ttl_current && asof > c.instant.as_str(),
                 None => true,
@@ -762,9 +966,9 @@ impl Runtime for CrossMesh {
         budget: &mut Budget,
     ) -> Result<Scalar, EvalError> {
         // Since 0.2.1: the publisher's declarations, for licence inheritance (SPEC 8.5).
-        self.foreign.ensure_publisher(&cell.ns).map_err(ForeignError::eval)?;
+        self.foreign.ensure_publisher(&cell.ns).map_err(noted)?;
         for name in &descriptor.inputs {
-            self.foreign.ensure_name(name).map_err(ForeignError::eval)?;
+            self.foreign.ensure_name(name).map_err(noted)?;
         }
         let mut w = Through { inner: inputs, foreign: &self.foreign };
         self.inner.evaluate(descriptor, cell, &mut w, budget)
@@ -786,7 +990,7 @@ impl Through<'_> {
         if !self.foreign.is_foreign(name) {
             return Ok(());
         }
-        self.foreign.ensure_name(name).map_err(ForeignError::eval)?;
+        self.foreign.ensure_name(name).map_err(noted)?;
         let Some(b) = self.inner.binding_peek(name, at)? else {
             return Ok(());
         };
@@ -795,7 +999,7 @@ impl Through<'_> {
         }
         let (ns, f) = name.rsplit_once('/').unwrap_or((name, ""));
         let cell = Cell { ns: ns.to_string(), fn_name: f.to_string(), fn_hash: b.fn_hash.clone(), args: args.clone() };
-        self.foreign.ensure_cell(&cell).map_err(ForeignError::eval)?;
+        self.foreign.ensure_cell(&cell).map_err(noted)?;
         Ok(())
     }
 }
@@ -818,7 +1022,7 @@ impl Inputs for Through<'_> {
 
     fn read_slice(&mut self, fn_name: &str, pattern: &SlicePattern) -> Result<Vec<Member>, EvalError> {
         if self.foreign.is_foreign(fn_name) {
-            self.foreign.ensure_name(fn_name).map_err(ForeignError::eval)?;
+            self.foreign.ensure_name(fn_name).map_err(noted)?;
             if let Some(b) = self.inner.binding_peek(fn_name, None)? {
                 if b.descriptor.lang == "stored" {
                     return Err(ForeignError::unavailable(format!(
@@ -838,7 +1042,7 @@ impl Inputs for Through<'_> {
         cells: &[Args],
     ) -> Result<Vec<Member>, EvalError> {
         if self.foreign.is_foreign(fn_name) {
-            self.foreign.ensure_name(fn_name).map_err(ForeignError::eval)?;
+            self.foreign.ensure_name(fn_name).map_err(noted)?;
         }
         self.inner.read_slice_at(fn_name, pattern, cells)
     }
@@ -855,7 +1059,7 @@ impl Inputs for Through<'_> {
     }
 
     fn binding(&mut self, fn_name: &str, at: Option<&str>) -> Result<Option<FnBinding>, EvalError> {
-        self.foreign.ensure_name(fn_name).map_err(ForeignError::eval)?;
+        self.foreign.ensure_name(fn_name).map_err(noted)?;
         self.inner.binding(fn_name, at)
     }
 
@@ -864,7 +1068,7 @@ impl Inputs for Through<'_> {
     }
 
     fn binding_peek(&mut self, fn_name: &str, at: Option<&str>) -> Result<Option<FnBinding>, EvalError> {
-        self.foreign.ensure_name(fn_name).map_err(ForeignError::eval)?;
+        self.foreign.ensure_name(fn_name).map_err(noted)?;
         self.inner.binding_peek(fn_name, at)
     }
 
