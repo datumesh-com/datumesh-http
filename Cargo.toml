@@ -84,5 +84,5 @@ all-features = true
 [patch.crates-io]
 datumesh-core = { git = "https://github.com/datumesh-com/datumesh-core", rev = "11a79c83f02a237536006b8ae1209b97c9ea6813" }
 datumesh-store = { git = "https://github.com/datumesh-com/datumesh-store", rev = "51a0d71b685700772e63188c80fb43a8be709b26" }
-datumesh-engine = { git = "https://github.com/datumesh-com/datumesh-engine", rev = "8f65ac6c2c9e4a9d41e363d65f1505d7d43de7be" }
-datumesh-formula = { git = "https://github.com/datumesh-com/datumesh-formula", rev = "ac0dd59d1b657dfe7523c412dea93e5046afbb5d" }
+datumesh-engine = { git = "https://github.com/datumesh-com/datumesh-engine", rev = "0f1792a9b8fd05f5dcade406f8c043358422cfda" }
+datumesh-formula = { git = "https://github.com/datumesh-com/datumesh-formula", rev = "b7e0ac3b50a17d1d9beebd92cee3919c83305682" }
