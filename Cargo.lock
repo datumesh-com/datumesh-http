@@ -459,9 +459,8 @@ dependencies = [
 
 [[package]]
 name = "datumesh-core"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6c6cde6c812e68ea2ff0bcbca3303aaf0c445f9a6de412baed31088648b8d978"
+version = "0.4.1"
+source = "git+https://github.com/datumesh-com/datumesh-core?rev=d305d90141ddea9850d9fb0d26a50639e98fa57d#d305d90141ddea9850d9fb0d26a50639e98fa57d"
 dependencies = [
  "curve25519-dalek",
  "sha2",
@@ -471,10 +470,9 @@ dependencies = [
 [[package]]
 name = "datumesh-engine"
 version = "0.8.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2fde0b038d3a94201c12d46eb7e2b0590cf14524c6d2335cb97463a5776426ec"
+source = "git+https://github.com/datumesh-com/datumesh-engine?rev=8f65ac6c2c9e4a9d41e363d65f1505d7d43de7be#8f65ac6c2c9e4a9d41e363d65f1505d7d43de7be"
 dependencies = [
- "datumesh-core 0.4.0",
+ "datumesh-core 0.4.1",
  "datumesh-store",
  "tracing",
 ]
@@ -482,9 +480,9 @@ dependencies = [
 [[package]]
 name = "datumesh-formula"
 version = "0.8.0"
-source = "git+https://github.com/datumesh-com/datumesh-formula?rev=61317557e7da36b9e6dced480da8eadad7ff82ce#61317557e7da36b9e6dced480da8eadad7ff82ce"
+source = "git+https://github.com/datumesh-com/datumesh-formula?rev=33f7e338653c171cc2e3e70b017c9138ff4f8e2d#33f7e338653c171cc2e3e70b017c9138ff4f8e2d"
 dependencies = [
- "datumesh-core 0.4.0",
+ "datumesh-core 0.4.1",
  "datumesh-engine",
  "datumesh-store",
  "unicode-normalization",
@@ -499,7 +497,7 @@ dependencies = [
  "arrow-schema",
  "axum",
  "datumesh-core 0.3.15",
- "datumesh-core 0.4.0",
+ "datumesh-core 0.4.1",
  "datumesh-engine",
  "datumesh-formula",
  "datumesh-store",
@@ -524,10 +522,9 @@ dependencies = [
 [[package]]
 name = "datumesh-store"
 version = "0.8.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8434c8a04400e2f3264fed0fb502a66a9aeb0b67cb33378c499534087565cb73"
+source = "git+https://github.com/datumesh-com/datumesh-store?rev=e9a9d438df58519a1253f6b4eeb7a32869e3cd5d#e9a9d438df58519a1253f6b4eeb7a32869e3cd5d"
 dependencies = [
- "datumesh-core 0.4.0",
+ "datumesh-core 0.4.1",
  "postgres",
  "rusqlite",
  "rustls",

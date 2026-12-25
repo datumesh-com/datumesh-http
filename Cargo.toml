@@ -79,7 +79,10 @@ opt-level = 3
 [package.metadata.docs.rs]
 all-features = true
 
-# THIS BRANCH ONLY, never in a release: the fixed formula of datumesh-formula's branch release-0.8.1, until it is on
+# THIS BRANCH ONLY, never in a release: the class-layer branches of the libraries, until they are on
 # crates.io (note 24-02).
 [patch.crates-io]
-datumesh-formula = { git = "https://github.com/datumesh-com/datumesh-formula", rev = "61317557e7da36b9e6dced480da8eadad7ff82ce" }
+datumesh-core = { git = "https://github.com/datumesh-com/datumesh-core", rev = "d305d90141ddea9850d9fb0d26a50639e98fa57d" }
+datumesh-store = { git = "https://github.com/datumesh-com/datumesh-store", rev = "e9a9d438df58519a1253f6b4eeb7a32869e3cd5d" }
+datumesh-engine = { git = "https://github.com/datumesh-com/datumesh-engine", rev = "8f65ac6c2c9e4a9d41e363d65f1505d7d43de7be" }
+datumesh-formula = { git = "https://github.com/datumesh-com/datumesh-formula", rev = "33f7e338653c171cc2e3e70b017c9138ff4f8e2d" }
