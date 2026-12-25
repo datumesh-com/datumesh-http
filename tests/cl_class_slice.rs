@@ -314,33 +314,32 @@ async fn b5_two_keys_one_bound_and_pairs_not_a_product() {
 /// with limit 1.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn b6_a_further_argument_with_an_extent_is_crossed_in_name_order() {
-    for (arg, expect_first) in [("_b", "arg"), ("z", "key"), ("b", "between")] {
+    // keys `m` and `p`; the further argument is `k` (before both), `n` (BETWEEN them) or `z` (after both)
+    for (arg, position) in [("k", "before"), ("n", "between"), ("z", "after")] {
         let lite = Lite::new(&format!("cs-b6-{arg}"));
         let c = shop("trio");
         let more = [(arg, json!({"type": "string", "valid": false, "extent": ["u", "v"]}))];
-        let keys_sig = sig(&["a", "c"], &[]);
-        let ms = sig(&["a", "c"], &more);
+        let keys_sig = sig(&["m", "p"], &[]);
+        let ms = sig(&["m", "p"], &more);
         let line =
-            class_line_of(&c, &["a", "c"], None, vec![("g", stored(&keys_sig)), ("m", formula("1", &ms))], &["g"]);
+            class_line_of(&c, &["m", "p"], None, vec![("g", stored(&keys_sig)), ("val", formula("1", &ms))], &["g"]);
         let mut lines = vec![line];
         for (a, cc) in [("a1", "c1"), ("a1", "c2"), ("a2", "c1")] {
-            lines.push(cell(&c, "g", &[("a", a), ("c", cc)], "1"));
+            lines.push(cell(&c, "g", &[("m", a), ("p", cc)], "1"));
         }
         publish(&lite, "trio.jsonl", &lines, BASE_T).unwrap_or_else(|e| panic!("{arg}: {e}"));
-        let m = build_served(lite, None, |_| {}).await;
-        let q = format!("a=*&c=*&{arg}=*");
-        let v = m.get(&slice(&c, "m", &q)).await;
-        let got: Vec<(String, String, String)> =
-            members(&v).iter().map(|x| (arg_of(x, "a"), arg_of(x, arg), arg_of(x, "c"))).collect();
-        // the open arguments in ascending name order: (a, arg, c) sorted by the names' order
-        let mut names = ["a", arg, "c"];
+        let served = build_served(lite, None, |_| {}).await;
+        // the open arguments in ascending name order, in the address too (E_CANON_ARG_ORDER)
+        let mut names = ["m", arg, "p"];
         names.sort();
+        let q = names.iter().map(|n| format!("{n}=*")).collect::<Vec<_>>().join("&");
+        let v = served.get(&slice(&c, "val", &q)).await;
         let tuple = |x: &Value| -> Vec<String> { names.iter().map(|n| arg_of(x, n)).collect() };
         let want: Vec<Vec<String>> = {
             let mut w = Vec::new();
             for (a, cc) in [("a1", "c1"), ("a1", "c2"), ("a2", "c1")] {
                 for u in ["u", "v"] {
-                    let mut t: [(&str, String); 3] = [("a", a.into()), ("c", cc.into()), (arg, u.into())];
+                    let mut t: [(&str, String); 3] = [("m", a.into()), ("p", cc.into()), (arg, u.into())];
                     t.sort_by(|x, y| x.0.cmp(y.0));
                     w.push(t.into_iter().map(|x| x.1).collect());
                 }
@@ -348,13 +347,13 @@ async fn b6_a_further_argument_with_an_extent_is_crossed_in_name_order() {
             w.sort();
             w
         };
-        assert_eq!(members(&v).iter().map(tuple).collect::<Vec<_>>(), want, "{arg} ({expect_first}): {got:?}");
+        assert_eq!(members(&v).iter().map(tuple).collect::<Vec<_>>(), want, "{arg} ({position}): {}", v);
         assert_eq!(members(&v).len(), 6, "3 objects times 2 values");
         // limit 1 walk gives the same order
-        let mut path = slice(&c, "m", &format!("{q}&limit=1"));
+        let mut path = slice(&c, "val", &format!("{q}&limit=1"));
         let mut walked = Vec::new();
         loop {
-            let p = m.get(&path).await;
+            let p = served.get(&path).await;
             assert_eq!(members(&p).len(), 1, "{arg}: {p}");
             walked.push(tuple(&members(&p)[0]));
             match next_path(&p) {
@@ -388,7 +387,7 @@ async fn b7_unbounded_arguments_are_refused_with_what_to_do() {
     )
     .unwrap_or_else(|e| panic!("{e}"));
     let m = build_served(lite, None, |_| {}).await;
-    let (s1, b1) = m.raw(&slice(&c, "t", "row=*&day=*")).await;
+    let (s1, b1) = m.raw(&slice(&c, "t", "day=*&row=*")).await;
     let t1 = String::from_utf8_lossy(&b1).into_owned();
     assert_eq!(s1, 400, "{t1}");
     assert!(t1.contains("E_FORMULA_UNBOUNDED") && t1.contains("day"), "{t1}");
@@ -426,7 +425,24 @@ async fn b8_an_inherited_list_method_and_csv_and_arrow() {
 
 // ---- B9 -------------------------------------------------------------------------------------------------------------------
 
-/// The describe index of a class with `from`: its objects are found, those of the second `from` method too.
+fn object_id(class: &str, class_hash: &str, key: &str) -> String {
+    datumesh_core::ObjectKey::new(
+        class,
+        [(
+            "k".to_string(),
+            datumesh_core::KeyValue::Scalar(
+                datumesh_core::Scalar::from_lexical(datumesh_core::Type::String, key).unwrap(),
+            ),
+        )],
+    )
+    .unwrap()
+    .object_id(class_hash)
+    .unwrap()
+}
+
+/// The describe index of a class with `from`: `/describe/<object id>` and `/describe/<short id>` answer for an object recorded
+/// in the first method alone (`ka`) and one recorded in the second alone (`kb`), as the object; an id no list holds is unknown
+/// (404). The index is built in the background: until the first build the answer is 503 (Retry-After), so the test waits.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn b9_describe_finds_the_objects_of_a_class_with_from() {
     let lite = Lite::new("cs-b9");
@@ -435,8 +451,44 @@ async fn b9_describe_finds_the_objects_of_a_class_with_from() {
     let line = class_line_of(&c, &["k"], None, vec![("a", stored(&s)), ("b", stored(&s))], &["a", "b"]);
     publish(&lite, "b9.jsonl", &[line, cell(&c, "a", &[("k", "ka")], "1"), cell(&c, "b", &[("k", "kb")], "1")], BASE_T)
         .unwrap_or_else(|e| panic!("{e}"));
+    let ch = class_hash(&lite, &c);
     let m = build_served(lite, None, |_| {}).await;
-    let d = m.get(&format!("/describe/{}", call_path(&c))).await;
-    let text = d.to_string();
-    assert!(text.contains("ka") && text.contains("kb"), "the objects of both methods: {text}");
+    for key in ["ka", "kb"] {
+        let id = object_id(&c, &ch, key);
+        for what in [id.clone(), id[..12].to_string()] {
+            let mut last = (0u16, String::new());
+            for _ in 0..60 {
+                let (st, body) = m.raw(&format!("/describe/{}", call_path(&what))).await;
+                last = (st, String::from_utf8_lossy(&body).into_owned());
+                if st != 503 {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            }
+            assert_eq!(last.0, 200, "{key} by {what}: {}", last.1);
+            assert!(last.1.contains("\"kind\":\"object\""), "{key}: {}", last.1);
+        }
+    }
+    let (st, body) = m.raw(&format!("/describe/{}", "f".repeat(64))).await;
+    assert_eq!(st, 404, "{}", String::from_utf8_lossy(&body));
+}
+
+// ---- a computed function straight under a host --------------------------------------------------------------------------------
+
+/// GET /slice of a computed function straight under a host (`<host>/f`, no class, no `extent`): 400, `E_FORMULA_UNBOUNDED`, never
+/// `E_CANON_NAME` (a fault CI found in `object_list`).
+#[test]
+fn a_computed_function_straight_under_a_host_is_unbounded() {
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    rt.block_on(async {
+        let lite = Lite::new("cs-bare");
+        let f = format!("{HOST}/f");
+        let sg = serde_json::to_string(&sig(&["x"], &[])).unwrap();
+        publish(&lite, "f.jsonl", &[formula_line(&f, "1", &sg)], BASE_T).unwrap_or_else(|e| panic!("{e}"));
+        let m = build_served(lite, None, |_| {}).await;
+        let (st, body) = m.raw(&format!("/slice/{f}?x=*")).await;
+        let t = String::from_utf8_lossy(&body).into_owned();
+        assert_eq!(st, 400, "{t}");
+        assert!(t.contains("E_FORMULA_UNBOUNDED") && !t.contains("E_CANON_NAME"), "{t}");
+    });
 }

@@ -88,5 +88,7 @@ async fn two_inline_formulas_that_read_each_other_with_a_changed_day_are_accepte
     publish(&lite, "mut.jsonl", &[line], BASE_T).unwrap_or_else(|e| panic!("accepted: {e}"));
     let m = build_served(lite, None, |_| {}).await;
     let r = ask(&m, &format!("/cell/{c}/up?account=a&day=2026-01-03")).await;
-    assert!(r.text.contains("E_FORMULA_CYCLE"), "it comes back to itself: {}", r.text);
+    // the mesh answers a cycle as an error with a `cycle` member (the path and what fixes it), not with the code E_FORMULA_CYCLE
+    assert!(r.text.contains("\"cycle\""), "it comes back to itself: {}", r.text);
+    assert!(r.text.contains("up(") && r.text.contains("down("), "the path names both methods: {}", r.text);
 }

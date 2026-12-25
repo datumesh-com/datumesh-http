@@ -89,15 +89,18 @@ async fn the_override_applies_from_its_day() {
     assert_eq!(pb.value(), Some("200"));
 }
 
-/// The receipt of day 2 cites nothing of the override: its one input is the parent's cell receipt of the same day. (The
-/// comparison is in the body; the parent's figure is what it rests on.)
+/// The receipt of day 2 cites nothing of the override: its one input is the receipt of `S/super_balance` of the same day (the
+/// parent's balance as S sees it), 150, without the +10. (The comparison is in the body.)
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_receipt_of_an_earlier_day_cites_only_the_parent() {
     let (m, p, s) = served("cl-af-receipt").await;
     let early = ask(&m, &cell_path(&format!("{s}/balance"), "2026-01-02")).await;
-    let parent = ask(&m, &cell_path(&format!("{p}/balance"), "2026-01-02")).await;
+    // `super.balance` is the parent's balance as S sees it (the C++ rule): the copy `S/super_balance`, whose own inputs lead
+    // to the parent's moves. So the input is that cell's receipt, not the parent's cell of the same day.
+    let copy = ask(&m, &cell_path(&format!("{s}/super_balance"), "2026-01-02")).await;
     assert_eq!(early.value(), Some("150"), "{}", early.text);
-    assert_eq!(early.inputs(), vec![parent.receipt_hash()], "{}", early.text);
+    assert_eq!(copy.value(), Some("150"), "{}", copy.text);
+    assert_eq!(early.inputs(), vec![copy.receipt_hash()], "{}", early.text);
     // a later day rests on the override: its inputs are not the parent's cell alone
     let late = ask(&m, &cell_path(&format!("{s}/balance"), "2026-01-05")).await;
     assert_ne!(late.inputs(), vec![ask(&m, &cell_path(&format!("{p}/balance"), "2026-01-05")).await.receipt_hash()]);
@@ -135,6 +138,7 @@ fn the_public_tests_rule_is_met_with_a_case_for_each_arm() {
     let (p, s) = (shop("acct"), shop("sacct"));
     let mut base = base_lines(&p);
     base.push(test_line(&format!("{p}/balance"), "2026-01-03", "130"));
+    base.push(test_line(&format!("{p}/balance"), "2026-01-01", "100"));
     base.push(
         json!({"test": format!("{p}/balance"), "call": format!("{p}/balance(account: \"zz\", day: 2026-01-03)"),
                      "expect": {"fault": "E_FORMULA_ABSENT"}})
@@ -145,6 +149,7 @@ fn the_public_tests_rule_is_met_with_a_case_for_each_arm() {
     let f = format!("{s}/balance");
     let lines = vec![
         class_line(&s, Some(&ph), json!({"balance": sub_method(Some("2026-01-03"))})),
+        test_line(&f, "2026-01-01", "100"),
         test_line(&f, "2026-01-02", "150"),
         test_line(&f, "2026-01-05", "230"),
         json!({"test": f, "call": format!("{f}(account: \"zz\", day: 2026-01-05)"), "expect": {"fault": "E_FORMULA_ABSENT"}})
