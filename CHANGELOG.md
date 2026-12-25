@@ -59,6 +59,10 @@ Requires the unreleased datumesh-core, datumesh-store, datumesh-engine and datum
   be today and worked out anew from the recorded cells alone, and every difference is named, with the figure where it starts (`starts_at`). It
   writes nothing and asks no other mesh. Exit 0, 1 (a figure differs) or 2 (not done). The module `recheck` is the same for
   datumesh-local. Needs datumesh-store's `held_figures` and datumesh-engine's `recheck`.
+- **Fixed: after a restart, held figures over another mesh's cells were not checked against it** until some cell of another mesh was
+  imported again. The first answer after a start now asks the other mesh; when it cannot be reached, the answer is what it is for
+  any cell whose time has passed.
+
 
 ## Unreleased: several figures under one change
 
