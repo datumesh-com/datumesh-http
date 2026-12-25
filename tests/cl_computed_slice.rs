@@ -38,7 +38,6 @@ use datumesh_http::{Config, Mesh};
 use datumesh_store::Store;
 use serde_json::{json, Value};
 
-const NS: &str = "mesh-test.datumesh.com/scratch_cs";
 const LEDGER: &str = "mesh-test.datumesh.com/scratch_cs/ledger";
 const DIV: &str = "mesh-test.datumesh.com/scratch_cs/div";
 const BS: &str = "mesh-test.datumesh.com/scratch_cs/bs";
