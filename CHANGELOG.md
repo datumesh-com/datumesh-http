@@ -40,6 +40,8 @@ Requires the unreleased datumesh-core and datumesh-formula of the class layer.
   slip of a known one (`bonud`: did you mean `bound`?), or that says what is defined where it is not read (`applies_from` on a formula
   line, `source` on a function line), is refused with the line, the member and the known ones. Until 0.7.1 it was ignored, so a
   misspelt `bound` began a binding at once: a file with one is accepted no longer.
+- **Tests that are not run are told.** A test line of a computed function that the file does not define was accepted, not run and not
+  kept, without a word; now a warning says how many, of which function, and to put the definition in the same file.
 - **`applies_from` in a class without a parent, or on a method the parent does not have, says so.**
 - **`describe` of a class** carries `linked_from`: the keys typed to it and the methods that return it, of the classes bound here
   now. It is kept in memory and follows the store's change marker, so a class bound by another process is seen at the next

@@ -195,7 +195,7 @@ fn an_unknown_member_of_a_line_is_refused_with_the_line_and_the_known_members() 
             with_member(
                 &good_fn,
                 "source",
-                json!({"name": "example", "url": "https://example.org/d", "retrieved": "2026-01-01T00:00:00.000000Z"}),
+                json!({"name": "example.org", "url": "https://example.org/d", "retrieved": "2026-01-01T00:00:00.000000Z"}),
             ),
             "source",
             &["function", "signature", "bound"],
@@ -282,11 +282,7 @@ fn unread_members_of_cell_lines_are_warned_of_not_refused() {
     // each known member: none
     let lite = Lite::new("cl-dm-known-cell");
     let mut c = cell("a");
-    for (k, v) in [
-        ("tx", "2026-11-15T11:59:58.000000Z"),
-        ("asof", "2026-11-15T11:59:58.000000Z"),
-        ("issued", "2026-11-15T11:59:58.000000Z"),
-    ] {
+    for (k, v) in [("tx", BASE_T), ("asof", BASE_T), ("issued", BASE_T)] {
         c = with_member(&c, k, json!(v));
     }
     let p = publish(&lite, "known.jsonl", &[common::pub031::function_line(&f, &sg, None), c], BASE_T).unwrap();
