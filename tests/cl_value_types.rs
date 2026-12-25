@@ -107,7 +107,7 @@ fn world(label: &str) -> Lite {
             ),
         ],
     );
-    run(&lite, &c, NOW).unwrap_or_else(|e| panic!("classes: {e}"));
+    run(&lite, &c, T1).unwrap_or_else(|e| panic!("classes: {e}"));
     lite
 }
 
@@ -290,7 +290,7 @@ async fn a_wrong_value_already_in_the_store_is_not_served_inside_a_computed_figu
             .asof(T1)
             .tx(T1)
             .issued(T1)
-            .publisher(HOST)
+            .publisher(NS)
             .signer_host(HOST)
             .licence("CC0-1.0")
             .summary("Synthetic test data.")
