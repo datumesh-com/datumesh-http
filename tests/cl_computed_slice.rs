@@ -280,7 +280,7 @@ fn next_path(v: &Value) -> Option<String> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn every_member_is_the_answer_of_its_own_cell_in_key_order() {
     let w = world().await;
-    let v = w.get(&slice_path(BS, &format!("line=*&as_at={D30}"))).await;
+    let v = w.get(&slice_path(BS, &format!("as_at={D30}&line=*"))).await;
     assert_eq!(v["outcome"], "ok", "a page envelope (5.6): {v}");
     let want: Vec<String> = (1..=10).map(id).collect();
     assert_eq!(lines_of(&v), want, "the ten lines with a value, ascending");
@@ -297,7 +297,7 @@ async fn every_member_is_the_answer_of_its_own_cell_in_key_order() {
         // line 3 was corrected to 300 at T2
         let figure = if i == 3 { "150".to_string() } else { half(i) };
         assert_eq!(value_of(m), figure, "the member {}: {m}", id(i));
-        let cell = w.get(&format!("/cell/{BS}?line={}&as_at={D30}", id(i))).await;
+        let cell = w.get(&format!("/cell/{BS}?as_at={D30}&line={}", id(i))).await;
         assert_eq!(m["receipt"], cell["receipt"], "the member is its cell's receipt: {}", id(i));
         assert_eq!(m["trust"], cell["trust"], "{}", id(i));
         assert_eq!(m["fn_hash"], cell["fn_hash"], "{}", id(i));
@@ -315,8 +315,8 @@ async fn every_member_is_the_answer_of_its_own_cell_in_key_order() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_page_has_the_shape_of_a_recorded_page() {
     let w = world().await;
-    let computed = w.get(&slice_path(BS, &format!("line=*&as_at={D30}"))).await;
-    let recorded = w.get(&slice_path(LEDGER, &format!("line=*&as_at={D30}"))).await;
+    let computed = w.get(&slice_path(BS, &format!("as_at={D30}&line=*"))).await;
+    let recorded = w.get(&slice_path(LEDGER, &format!("as_at={D30}&line=*"))).await;
     let keys = |v: &Value| -> Vec<String> {
         let mut k: Vec<String> = v.as_object().unwrap().keys().filter(|k| *k != "omitted").cloned().collect();
         k.sort();
@@ -342,7 +342,7 @@ async fn the_page_has_the_shape_of_a_recorded_page() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_member_that_faults_and_one_not_covered_are_left_out_and_counted() {
     let w = world().await;
-    let v = w.get(&slice_path(BS, &format!("line=*&as_at={D30}"))).await;
+    let v = w.get(&slice_path(BS, &format!("as_at={D30}&line=*"))).await;
     let got = lines_of(&v);
     assert!(!got.contains(&"LFAULT".to_string()) && !got.contains(&"LNONE".to_string()), "{got:?}");
     assert_eq!(got.len(), 10);
@@ -351,11 +351,11 @@ async fn a_member_that_faults_and_one_not_covered_are_left_out_and_counted() {
     assert_eq!(reasons["E_FORMULA_DIV_ZERO"], 1, "and why: {v}");
     assert_eq!(reasons["E_FORMULA_ABSENT"], 1, "{v}");
     for line in ["LFAULT", "LNONE"] {
-        let (_, c) = w.get_any(&format!("/cell/{BS}?line={line}&as_at={D30}")).await;
+        let (_, c) = w.get_any(&format!("/cell/{BS}?as_at={D30}&line={line}")).await;
         assert_ne!(c["outcome"], "ok", "{line}: {c}");
     }
     // a page with none left out says nothing of the kind
-    let v = w.get(&slice_path(LEDGER, &format!("line=*&as_at={D30}"))).await;
+    let v = w.get(&slice_path(LEDGER, &format!("as_at={D30}&line=*"))).await;
     assert!(v.get("omitted").is_none(), "a recorded slice has no such member: {v}");
 }
 
@@ -364,7 +364,7 @@ async fn a_member_that_faults_and_one_not_covered_are_left_out_and_counted() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_empty_page_says_how_many_were_left_out() {
     let w = world().await;
-    let v = w.get(&slice_path(BS, &format!("line=*&as_at={D30}&asof={BEFORE_DATA}"))).await;
+    let v = w.get(&slice_path(BS, &format!("as_at={D30}&line=*&asof={BEFORE_DATA}"))).await;
     assert_eq!(v["outcome"], "ok", "{v}");
     assert!(members(&v).is_empty(), "{v}");
     assert_eq!(omitted(&v).0, 12, "all twelve ids: {v}");
@@ -380,7 +380,7 @@ async fn pages_with_a_cursor_over_a_thousand_members() {
     let w = serve(fill("cs-big", &spec), |_| {}, None).await;
     let want: Vec<String> = (1..=1200).map(id).collect();
     for (query, min_pages) in [("limit=500", 3usize), ("", 2)] {
-        let mut path = slice_path(BS, &format!("line=*&as_at={D30}&{query}"));
+        let mut path = slice_path(BS, &format!("as_at={D30}&line=*&{query}"));
         let (mut got, mut left, mut pages) = (Vec::new(), 0u64, 0usize);
         let mut per_page = Vec::new();
         loop {
@@ -414,8 +414,8 @@ async fn pages_with_a_cursor_over_a_thousand_members() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_earlier_asof_gives_the_members_as_they_were() {
     let w = world().await;
-    let then = w.get(&slice_path(BS, &format!("line=*&as_at={D30}&asof={BETWEEN}"))).await;
-    let now = w.get(&slice_path(BS, &format!("line=*&as_at={D30}"))).await;
+    let then = w.get(&slice_path(BS, &format!("as_at={D30}&line=*&asof={BETWEEN}"))).await;
+    let now = w.get(&slice_path(BS, &format!("as_at={D30}&line=*"))).await;
     assert_eq!(value_of(&members(&then)[2]), "1.5", "{then}");
     assert_eq!(value_of(&members(&now)[2]), "150", "{now}");
     assert_eq!(lines_of(&then), lines_of(&now));
@@ -432,7 +432,7 @@ async fn an_earlier_asof_gives_the_members_as_they_were() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_further_bound_argument_gives_its_own_members() {
     let w = world().await;
-    let v = w.get(&slice_path(BS, &format!("line=*&as_at={D29}"))).await;
+    let v = w.get(&slice_path(BS, &format!("as_at={D29}&line=*"))).await;
     let want: Vec<String> = [2, 4, 6, 8, 10].iter().map(|i| id(*i)).collect();
     assert_eq!(lines_of(&v), want, "{v}");
     for m in members(&v) {
@@ -447,7 +447,7 @@ async fn a_further_bound_argument_gives_its_own_members() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn two_open_arguments_are_listed_in_key_order() {
     let w = world().await;
-    let v = w.get(&slice_path(BS, "line=*&as_at=*")).await;
+    let v = w.get(&slice_path(BS, "as_at=*&line=*")).await;
     assert_eq!(v["outcome"], "ok", "{v}");
     let keys: Vec<(String, String)> = members(&v).iter().map(|m| (arg_of(m, "as_at"), arg_of(m, "line"))).collect();
     let mut want: Vec<(String, String)> = (2..=10).step_by(2).map(|i| (D29.to_string(), id(i))).collect();
@@ -463,8 +463,8 @@ async fn two_open_arguments_are_listed_in_key_order() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_range_over_a_date_argument_is_refused_as_for_a_recorded_method_and_calc_reads_it() {
     let w = world().await;
-    let rec = w.get_any(&slice_path(LEDGER, &format!("line=*&as_at=[{D29}..{D30}]"))).await;
-    let com = w.get_any(&slice_path(BS, &format!("line=L0002&as_at=[{D29}..{D30}]"))).await;
+    let rec = w.get_any(&slice_path(LEDGER, &format!("as_at=[{D29}..{D30}]&line=*"))).await;
+    let com = w.get_any(&slice_path(BS, &format!("as_at=[{D29}..{D30}]&line=L0002"))).await;
     assert_eq!(rec.0, 400, "{}", rec.1);
     assert_eq!((com.0, &com.1["error"]), (rec.0, &rec.1["error"]), "{}", com.1);
     let (s, v) =
@@ -480,7 +480,7 @@ async fn a_range_over_a_date_argument_is_refused_as_for_a_recorded_method_and_ca
 async fn an_argument_without_ids_is_refused_and_the_message_says_what_to_do() {
     let w = world().await;
     let (s, b) = {
-        let (s, _, b) = w.raw(&slice_path(BSX, &format!("line=*&as_at={D30}"))).await;
+        let (s, _, b) = w.raw(&slice_path(BSX, &format!("as_at={D30}&line=*"))).await;
         (s, String::from_utf8_lossy(&b).into_owned())
     };
     assert!((400..500).contains(&s), "{s}: {b}");
@@ -497,8 +497,8 @@ async fn an_argument_without_ids_is_refused_and_the_message_says_what_to_do() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn csv_and_arrow_are_as_for_a_recorded_slice() {
     let w = world().await;
-    let json = w.get(&slice_path(BS, &format!("line=*&as_at={D30}"))).await;
-    let (s, h, b) = w.raw(&slice_path(BS, &format!("line=*&as_at={D30}&format=csv"))).await;
+    let json = w.get(&slice_path(BS, &format!("as_at={D30}&line=*"))).await;
+    let (s, h, b) = w.raw(&slice_path(BS, &format!("as_at={D30}&line=*&format=csv"))).await;
     assert_eq!(s, 200, "{}", String::from_utf8_lossy(&b));
     assert!(h.get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").starts_with("text/csv"), "{h:?}");
     assert_eq!(h.get("x-datumesh-omitted").and_then(|v| v.to_str().ok()), Some("2"), "{h:?}");
@@ -510,7 +510,7 @@ async fn csv_and_arrow_are_as_for_a_recorded_slice() {
         let want = format!("{},{},{}", arg_of(m, "line"), value_of(m), m["receipt"]["tx"].as_str().unwrap());
         assert_eq!(*row, want);
     }
-    let (s, h, b) = w.raw(&slice_path(BS, &format!("line=*&as_at={D30}&format=arrow"))).await;
+    let (s, h, b) = w.raw(&slice_path(BS, &format!("as_at={D30}&line=*&format=arrow"))).await;
     assert_eq!(s, 200);
     assert_eq!(h.get("content-type").and_then(|v| v.to_str().ok()), Some("application/vnd.apache.arrow.stream"));
     let reader = arrow_ipc::reader::StreamReader::try_new(std::io::Cursor::new(&b), None).unwrap();
@@ -542,16 +542,16 @@ async fn csv_and_arrow_are_as_for_a_recorded_slice() {
 async fn more_members_than_allowed_behave_as_a_recorded_slice_does() {
     let w = serve(fill("cs-max", &Spec::small()), |c| c.slice_max = 4, None).await;
     for f in [LEDGER, BS] {
-        let (s, h, b) = w.raw(&slice_path(f, &format!("line=*&as_at={D30}&format=csv"))).await;
+        let (s, h, b) = w.raw(&slice_path(f, &format!("as_at={D30}&line=*&format=csv"))).await;
         assert_eq!(s, 200, "{f}");
         let rows = String::from_utf8(b).unwrap().split("\r\n").filter(|l| !l.is_empty()).count();
         assert_eq!(rows, 1 + 4, "{f}: the header and slice_max rows");
         assert!(h.get("link").is_none(), "{f}: no limit asked, no Link");
-        let (_, h, b) = w.raw(&slice_path(f, &format!("line=*&as_at={D30}&format=csv&limit=3"))).await;
+        let (_, h, b) = w.raw(&slice_path(f, &format!("as_at={D30}&line=*&format=csv&limit=3"))).await;
         assert_eq!(String::from_utf8(b).unwrap().split("\r\n").filter(|l| !l.is_empty()).count(), 4, "{f}");
         let link = h.get("link").and_then(|v| v.to_str().ok()).unwrap_or_else(|| panic!("{f}: a Link: {h:?}"));
         assert!(link.contains("rel=\"next\"") && link.contains("after="), "{f}: {link}");
-        let (s, _, _) = w.raw(&slice_path(f, &format!("line=*&as_at={D30}&limit=1000000"))).await;
+        let (s, _, _) = w.raw(&slice_path(f, &format!("as_at={D30}&line=*&limit=1000000"))).await;
         assert_eq!(s, 200, "{f}: a limit over the largest page is clamped");
     }
 }
@@ -582,7 +582,7 @@ async fn the_page_does_not_fail_at_the_fuel_a_single_member_passes() {
             let _ = mesh.serve(listener, std::future::pending::<()>()).await;
         });
         let r = common::client()
-            .get(format!("http://{addr}/cell/{BS}?line={}&as_at={D30}", id(try_no + 1)))
+            .get(format!("http://{addr}/cell/{BS}?as_at={D30}&line={}", id(try_no + 1)))
             .send()
             .await
             .unwrap();
@@ -595,7 +595,7 @@ async fn the_page_does_not_fail_at_the_fuel_a_single_member_passes() {
     }
     let least = least.expect("a single member passes at some fuel up to 2^19");
     let w = serve(lite, |_| {}, Some(least * 4)).await;
-    let v = w.get(&slice_path(BS, &format!("line=*&as_at={D30}&limit=1000"))).await;
+    let v = w.get(&slice_path(BS, &format!("as_at={D30}&line=*&limit=1000"))).await;
     assert_eq!(members(&v).len(), 220, "fuel {} per question, 220 questions: {}", least * 4, omitted(&v).0);
     assert_eq!(omitted(&v).0, 2, "only the two oddities are left out, not members for want of fuel: {v}");
 }
@@ -606,7 +606,7 @@ async fn the_page_does_not_fail_at_the_fuel_a_single_member_passes() {
 async fn a_page_the_budget_cuts_short_continues_at_next_and_never_fails() {
     let spec = Spec { n: 60, fault: "LFAULT".into(), none: "LNONE".into() };
     let w = serve(fill("cs-budget", &spec), |c| c.budget = std::time::Duration::from_millis(1), None).await;
-    let mut path = slice_path(BS, &format!("line=*&as_at={D30}&limit=60"));
+    let mut path = slice_path(BS, &format!("as_at={D30}&line=*&limit=60"));
     let (mut got, mut first_len, mut pages, mut left) = (Vec::new(), None, 0, 0);
     loop {
         let (s, v) = w.get_any(&path).await;
@@ -639,18 +639,18 @@ async fn a_page_the_budget_cuts_short_continues_at_next_and_never_fails() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn recorded_slices_are_unchanged_byte_for_byte() {
     let w = world().await;
-    let v = w.get(&slice_path(LEDGER, &format!("line=*&as_at={D30}"))).await;
+    let v = w.get(&slice_path(LEDGER, &format!("as_at={D30}&line=*"))).await;
     let keys: Vec<&String> = v.as_object().unwrap().keys().collect();
     assert!(keys.iter().all(|k| ["fn_hash", "members", "outcome", "slice"].contains(&k.as_str())), "{keys:?}");
     assert!(v.get("omitted").is_none() && v.get("next").is_none(), "{v}");
     // the 10 lines with a ledger figure and LFAULT, which has one (7)
     assert_eq!(members(&v).len(), 11, "{v}");
     for m in members(&v) {
-        let cell = w.get(&format!("/cell/{LEDGER}?line={}&as_at={D30}", arg_of(m, "line"))).await;
+        let cell = w.get(&format!("/cell/{LEDGER}?as_at={D30}&line={}", arg_of(m, "line"))).await;
         assert_eq!(m["receipt"], cell["receipt"]);
         assert_eq!(m["trust"], cell["trust"]);
     }
-    let (s, h, b) = w.raw(&slice_path(LEDGER, &format!("line=*&as_at={D30}&format=csv"))).await;
+    let (s, h, b) = w.raw(&slice_path(LEDGER, &format!("as_at={D30}&line=*&format=csv"))).await;
     assert_eq!(s, 200);
     assert!(h.get("x-datumesh-omitted").is_none(), "{h:?}");
     let mut want = String::from("line,value,tx\r\n");
@@ -660,13 +660,13 @@ async fn recorded_slices_are_unchanged_byte_for_byte() {
     }
     want.push_str(&format!("LFAULT,7,{T1}\r\n"));
     assert_eq!(String::from_utf8(b).unwrap(), want);
-    let (_, _, b) = w.raw(&slice_path(LEDGER, &format!("line=*&as_at={D30}&format=arrow"))).await;
+    let (_, _, b) = w.raw(&slice_path(LEDGER, &format!("as_at={D30}&line=*&format=arrow"))).await;
     let reader = arrow_ipc::reader::StreamReader::try_new(std::io::Cursor::new(&b), None).unwrap();
     let schema = reader.schema();
     let names: Vec<&str> = schema.fields().iter().map(|f| f.name().as_str()).collect();
     assert_eq!(names, ["line", "value", "type", "receipt", "tx", "asof"]);
     assert!(schema.metadata().get("omitted").is_none(), "{:?}", schema.metadata());
     // a stored-slice read twice is the same bytes
-    let (_, _, again) = w.raw(&slice_path(LEDGER, &format!("line=*&as_at={D30}&format=arrow"))).await;
+    let (_, _, again) = w.raw(&slice_path(LEDGER, &format!("as_at={D30}&line=*&format=arrow"))).await;
     assert_eq!(again, b);
 }
