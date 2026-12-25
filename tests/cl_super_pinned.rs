@@ -93,29 +93,95 @@ async fn calc_and_a_plain_read_keep_the_pin() {
     assert_eq!((a.outcome(), a.value()), ("ok", Some("40")), "a plain read after the rebinding: {}", a.text);
 }
 
-/// A definition's own tests: the same figure. A test whose `inputs` give the parent's cell 7 expects 14 and passes; another expect
-/// fails. (Test lines only, published after the rebinding: S is not defined again, which would pin to the new function.)
+/// A definition's own tests: the same figure. The class line of S is in the same file as the test lines (test lines ALONE for a
+/// computed function that is bound already are not run and not kept: released behaviour), the same text and the same `ph` as in
+/// `world`. By the code that does NOT pin to the new function: `super` is read from the parent CLASS by its hash `ph`, whose
+/// `moves` is the first function; so the class hash of S is the same and nothing is bound again (`functions` and `classes` of
+/// `Published` are 0). A test whose `inputs` give the parent's cell 7 expects 14 and passes; 15 is an `Err` naming S/moves.
 #[test]
 fn a_definitions_tests_keep_the_pin() {
     let lite = Lite::new("csp-tests");
-    let (p, s, _ph) = world(&lite);
-    let test = |expect: &str| {
+    let (p, s, ph) = world(&lite);
+    let before = class_hash(&lite, &s);
+    let test = |s: &str, expect: &str| {
         json!({"test": format!("{s}/moves"), "call": format!(r#"{s}/moves(account: "a", day: 2026-01-02)"#),
                "inputs": {format!(r#"{p}/moves(account: "a", day: 2026-01-02)"#): {"type": "number", "value": "7"}},
                "expect": {"type": "number", "value": expect}})
         .to_string()
     };
+    let absent = |s: &str| {
+        json!({"test": format!("{s}/moves"), "call": format!(r#"{s}/moves(account: "zz", day: 2026-01-02)"#),
+               "expect": {"fault": "E_FORMULA_ABSENT"}})
+        .to_string()
+    };
+    let later = "2026-11-15T12:00:05.000000Z";
+    let published = checked(&lite, &[s_line(&s, &ph), test(&s, "14"), absent(&s)], later)
+        .unwrap_or_else(|e| panic!("the pin gives 7 doubled, 14: {e}"));
+    assert_eq!((published.functions, published.classes), (0, 0), "nothing is bound again: {published:?}");
+    assert_eq!(class_hash(&lite, &s), before, "the class hash of S is the same");
+    let lite2 = Lite::new("csp-tests-bad");
+    let (_p2, s2, ph2) = world(&lite2);
+    let e =
+        checked(&lite2, &[s_line(&s2, &ph2), test(&s2, "15"), absent(&s2)], later).expect_err("another expect fails");
+    assert!(e.to_string().contains(&format!("{s2}/moves")), "naming S/moves: {e}");
+}
+
+fn warnings_of(p: &Published) -> Vec<String> {
+    p.warnings.iter().map(|w| w.to_string()).collect()
+}
+
+/// Test lines ALONE for a computed function are told: one warning a function, "N test(s) of <name> are not run and not kept (the
+/// first: line 1): this file does not define it. Put its definition, as it is, in the same file". For a class's method and for a
+/// plain formula; a wrong expectation stays Ok (not a refusal). None when the definition is in the file, and none for a stored
+/// function's test (run and kept).
+#[test]
+fn test_lines_alone_for_a_computed_function_are_told() {
+    let lite = Lite::new("csp-alone");
+    let (p, s, ph) = world(&lite);
+    let line = |s: &str, day: &str, expect: &str| {
+        json!({"test": format!("{s}/moves"), "call": format!(r#"{s}/moves(account: "a", day: {day})"#),
+               "expect": {"type": "number", "value": expect}})
+        .to_string()
+    };
+    let later = "2026-11-15T12:00:05.000000Z";
+    // a class's method, two tests, one with a wrong expectation: Ok, one warning
+    let pub1 = checked(&lite, &[line(&s, "2026-01-02", "40"), line(&s, "2026-01-03", "1")], later)
+        .unwrap_or_else(|e| panic!("a wrong expectation stays Ok: {e}"));
+    let w = warnings_of(&pub1);
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert!(w[0].contains(&format!("2 tests of {s}/moves are not run and not kept (the first: line 1)")), "{w:?}");
+    assert!(w[0].contains("this file does not define it. Put its definition, as it is, in the same file"), "{w:?}");
+    // one test of a plain formula
+    let g = format!("{HOST}/shop/plainf");
+    let sg = serde_json::to_string(&day_sig("EUR")).unwrap();
+    publish(
+        &lite,
+        "g.jsonl",
+        &[formula_line(&g, &format!("{p}/moves(account: account, day: day) * 3"), &sg)],
+        "2026-11-15T12:00:06.000000Z",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let t = json!({"test": g, "call": format!(r#"{g}(account: "a", day: 2026-01-02)"#), "expect": {"type": "number", "value": "60"}})
+        .to_string();
+    let pub2 = checked(&lite, &[t], "2026-11-15T12:00:07.000000Z").unwrap_or_else(|e| panic!("{e}"));
+    let w = warnings_of(&pub2);
+    assert!(
+        w.len() == 1 && w[0].contains(&format!("1 test of {g} is not run and not kept (the first: line 1)")),
+        "{w:?}"
+    );
+    // none when the definition is in the file
     let absent = json!({"test": format!("{s}/moves"), "call": format!(r#"{s}/moves(account: "zz", day: 2026-01-02)"#),
                         "expect": {"fault": "E_FORMULA_ABSENT"}})
     .to_string();
-    // test lines for the S defined at T_B (not defined again): its tests run against the pin to the function of that definition
-    let later = "2026-11-15T12:00:05.000000Z";
-    checked(&lite, &[test("14"), absent.clone()], later).unwrap_or_else(|e| panic!("the pin gives 7 doubled, 14: {e}"));
-    let lite2 = Lite::new("csp-tests-bad");
-    let (_p2, s2, _ph2) = world(&lite2);
-    let bad = json!({"test": format!("{s2}/moves"), "call": format!(r#"{s2}/moves(account: "a", day: 2026-01-02)"#),
-                     "inputs": {format!(r#"{}/moves(account: "a", day: 2026-01-02)"#, shop("pp")): {"type": "number", "value": "7"}},
-                     "expect": {"type": "number", "value": "15"}})
-    .to_string();
-    assert!(checked(&lite2, &[bad, absent], later).is_err(), "another expect fails");
+    let pub3 = checked(&lite, &[s_line(&s, &ph), line(&s, "2026-01-02", "40"), absent], "2026-11-15T12:00:08.000000Z")
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(warnings_of(&pub3).is_empty(), "{:?}", warnings_of(&pub3));
+    // none for a stored function's test (run and kept): P/moves is the EUR function now, with no cell on day 2, so the test is kept
+    // with the result `error`, never a refusal and no warning
+    let stored_test =
+        json!({"test": format!("{p}/moves"), "call": format!(r#"{p}/moves(account: "a", day: 2026-01-02)"#),
+                             "expect": {"type": "number", "value": "20"}})
+        .to_string();
+    let pub4 = checked(&lite, &[stored_test], "2026-11-15T12:00:09.000000Z").unwrap_or_else(|e| panic!("{e}"));
+    assert!(warnings_of(&pub4).is_empty(), "{:?}", warnings_of(&pub4));
 }
