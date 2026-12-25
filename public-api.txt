@@ -166,6 +166,54 @@ pub fn datumesh_http::catalog_build::CatalogBuilt::fmt(&self, &mut core::fmt::Fo
 impl core::marker::StructuralPartialEq for datumesh_http::catalog_build::CatalogBuilt
 pub const datumesh_http::catalog_build::DEFAULT_CATALOG_MAX: usize
 pub fn datumesh_http::catalog_build::catalog_build_with<S: datumesh_store::Store + ?core::marker::Sized>(&S, &datumesh_core::sign::SigningKey, &str, &str, &datumesh_http::publish::PublishOptions) -> core::result::Result<datumesh_http::catalog_build::CatalogBuilt, datumesh_http::publish::PublishError>
+pub mod datumesh_http::check_figures
+pub struct datumesh_http::check_figures::Difference
+pub datumesh_http::check_figures::Difference::anew: core::option::Option<alloc::string::String>
+pub datumesh_http::check_figures::Difference::cell: alloc::string::String
+pub datumesh_http::check_figures::Difference::held: core::option::Option<alloc::string::String>
+pub datumesh_http::check_figures::Difference::issued: alloc::string::String
+pub datumesh_http::check_figures::Difference::lowest: (alloc::string::String, core::option::Option<alloc::string::String>, core::option::Option<alloc::string::String>)
+pub datumesh_http::check_figures::Difference::receipt: alloc::string::String
+impl core::clone::Clone for datumesh_http::check_figures::Difference
+pub fn datumesh_http::check_figures::Difference::clone(&self) -> Self
+impl core::fmt::Debug for datumesh_http::check_figures::Difference
+pub fn datumesh_http::check_figures::Difference::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct datumesh_http::check_figures::Options
+pub datumesh_http::check_figures::Options::cells: alloc::collections::btree::set::BTreeSet<alloc::string::String>
+pub datumesh_http::check_figures::Options::functions: alloc::collections::btree::set::BTreeSet<alloc::string::String>
+pub datumesh_http::check_figures::Options::sample: core::option::Option<usize>
+pub datumesh_http::check_figures::Options::seed: u64
+pub datumesh_http::check_figures::Options::time: core::option::Option<core::time::Duration>
+impl datumesh_http::check_figures::Options
+pub fn datumesh_http::check_figures::Options::name(&mut self, &datumesh_http::Mesh, &str, &[alloc::string::String]) -> core::result::Result<(), alloc::string::String>
+impl core::clone::Clone for datumesh_http::check_figures::Options
+pub fn datumesh_http::check_figures::Options::clone(&self) -> Self
+impl core::default::Default for datumesh_http::check_figures::Options
+pub fn datumesh_http::check_figures::Options::default() -> Self
+impl core::fmt::Debug for datumesh_http::check_figures::Options
+pub fn datumesh_http::check_figures::Options::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct datumesh_http::check_figures::Report
+pub datumesh_http::check_figures::Report::asof: alloc::string::String
+pub datumesh_http::check_figures::Report::differences: alloc::vec::Vec<datumesh_http::check_figures::Difference>
+pub datumesh_http::check_figures::Report::equal: usize
+pub datumesh_http::check_figures::Report::held: usize
+pub datumesh_http::check_figures::Report::looked_at: usize
+pub datumesh_http::check_figures::Report::not_comparable: alloc::vec::Vec<(alloc::string::String, &'static str)>
+pub datumesh_http::check_figures::Report::seed: u64
+impl datumesh_http::check_figures::Report
+pub fn datumesh_http::check_figures::Report::code(&self) -> i32
+pub fn datumesh_http::check_figures::Report::not_looked_at(&self) -> usize
+pub fn datumesh_http::check_figures::Report::to_text(&self) -> alloc::string::String
+pub fn datumesh_http::check_figures::Report::to_value(&self) -> datumesh_core::json::Value
+impl core::clone::Clone for datumesh_http::check_figures::Report
+pub fn datumesh_http::check_figures::Report::clone(&self) -> Self
+impl core::default::Default for datumesh_http::check_figures::Report
+pub fn datumesh_http::check_figures::Report::default() -> Self
+impl core::fmt::Debug for datumesh_http::check_figures::Report
+pub fn datumesh_http::check_figures::Report::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub const datumesh_http::check_figures::SAMPLE: usize
+pub fn datumesh_http::check_figures::check(&datumesh_engine::engine::Engine, &(dyn datumesh_store::Store + core::marker::Send + core::marker::Sync), &str, &datumesh_http::check_figures::Options) -> core::result::Result<datumesh_http::check_figures::Report, alloc::string::String>
+pub fn datumesh_http::check_figures::parse(&[alloc::string::String]) -> core::result::Result<(datumesh_http::check_figures::Options, alloc::vec::Vec<alloc::string::String>, bool), alloc::string::String>
 pub mod datumesh_http::client
 pub struct datumesh_http::client::Client
 impl datumesh_http::client::Client
