@@ -231,10 +231,17 @@ pub const BAD_REQUEST_CODES: &[ErrorCode] = &[
 pub const CALL_CODES: &[ErrorCode] =
     &[ErrorCode::KeyNormalisation, ErrorCode::KeyEncoding, ErrorCode::ShortIdAmbiguous];
 
+/// The codes a `bad_request` may carry besides these since spec-0.7.3: an argument that is not an integer (3.8), a year or a
+/// month (3.9) in its one form.
+pub const TYPE_CODES: &[ErrorCode] = &[ErrorCode::CanonInteger, ErrorCode::CanonYear, ErrorCode::CanonMonth];
+
 /// Whether `code` may be a `bad_request`'s `error` at `/cell` (the parse codes of
-/// [`BAD_REQUEST_CODES`] and [`CALL_CODES`], and `E_SLICE_AT_CELL`).
+/// [`BAD_REQUEST_CODES`], [`CALL_CODES`] and [`TYPE_CODES`], and `E_SLICE_AT_CELL`).
 pub fn is_request_code(code: ErrorCode) -> bool {
-    BAD_REQUEST_CODES.contains(&code) || CALL_CODES.contains(&code) || code == ErrorCode::SliceAtCell
+    BAD_REQUEST_CODES.contains(&code)
+        || CALL_CODES.contains(&code)
+        || TYPE_CODES.contains(&code)
+        || code == ErrorCode::SliceAtCell
 }
 
 /// Whether `code` may be an `error` envelope's `error`: any code of 10.2 but `E_ENVELOPE` and

@@ -39,11 +39,13 @@ use datumesh_core::{
     lexical, parse_object_key, short_id, Arg, Cell, ClassDescriptor, ClassKey, DescribeTests, ErrorCode,
     FunctionAnswer, KeyValue, ObjectKey, Scalar, Slice,
 };
+use datumesh_formula::definition::object_list;
 use datumesh_store::CatalogKind;
 
 use crate::call::{Bindings, BoundClass};
 use crate::envelope::{self, Cache, Reply};
 use crate::mesh::Inner;
+use crate::publish::Callers;
 
 /// How often the index thread looks at the index (it builds one when it is due).
 /// The most extension methods `describe` of a class lists (R11).
@@ -196,7 +198,8 @@ impl Inner {
     }
 
     /// The objects of the class `name` into `objects`, from its declared list: the stored cells of its
-    /// `extent.keys` function, or of its first method in name order when it declares none. Read in pages of
+    /// `extent.keys` function, or of the methods its `extent.from` names (16.1), or of its first method in name order
+    /// when it declares none. Read in pages of
     /// [`INDEX_PAGE`] by sort key, so the first objects of a class are the ones kept when it is cut. `base` is the
     /// number of objects already in the build, which count against `index_max` with `objects`. Returns whether
     /// the class was cut at `class_max` objects or at `index_max` objects in all.
@@ -212,14 +215,23 @@ impl Inner {
         let Ok(Some(c)) = self.class_binding(name, now) else { return false };
         let d = &c.descriptor;
         let declared = d.extent.as_ref().and_then(|e| e.keys.as_deref());
-        let method =
-            declared.and_then(|h| d.methods.iter().find(|(_, v)| v.as_str() == h)).or_else(|| d.methods.iter().next());
-        let Some((m, hash)) = method else { return false };
-        let name_of = format!("{name}/{m}");
-        let Ok(fd) = self.descriptor(hash) else { return false };
-        let Some(slice) = method_slice(&name_of, hash, &fd) else { return false };
+        let of_class = |(m, h): (&String, &String)| vec![(format!("{name}/{m}"), h.clone())];
+        let lists: Vec<(String, String)> =
+            if let Some(m) = declared.and_then(|h| d.methods.iter().find(|(_, v)| *v == h)) {
+                of_class(m)
+            } else if let Ok(Some(l)) = object_list(name, &Callers::of_store(&*self.store), now) {
+                l.functions().map(|(n, h)| (n.to_string(), h.to_string())).collect()
+            } else {
+                d.methods.iter().next().map(of_class).unwrap_or_default()
+            };
+        let slices: Vec<Slice> = lists
+            .iter()
+            .filter_map(|(name_of, hash)| method_slice(name_of, hash, &self.descriptor(hash).ok()?))
+            .collect();
         let class_hash: Arc<str> = Arc::from(c.class_hash.as_str());
         let mut mine = 0usize;
+        let mut slices = slices.into_iter();
+        let Some(mut slice) = slices.next() else { return false };
         let mut after: Option<Vec<u8>> = None;
         loop {
             let page = match self.store.slice_page(&slice, now, after.as_deref(), INDEX_PAGE) {
@@ -246,7 +258,9 @@ impl Inner {
                 mine += 1;
             }
             if n < INDEX_PAGE {
-                return false;
+                let Some(another) = slices.next() else { return false };
+                slice = another;
+                after = None;
             }
         }
     }

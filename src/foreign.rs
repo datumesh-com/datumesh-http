@@ -831,6 +831,18 @@ impl Inputs for Through<'_> {
         self.inner.read_slice(fn_name, pattern)
     }
 
+    fn read_slice_at(
+        &mut self,
+        fn_name: &str,
+        pattern: &SlicePattern,
+        cells: &[Args],
+    ) -> Result<Vec<Member>, EvalError> {
+        if self.foreign.is_foreign(fn_name) {
+            self.foreign.ensure_name(fn_name).map_err(ForeignError::eval)?;
+        }
+        self.inner.read_slice_at(fn_name, pattern, cells)
+    }
+
     fn read_versions(&mut self, fn_name: &str, args: &Args, from: &str, to: &str) -> Result<Vec<Input>, EvalError> {
         self.pre(fn_name, args, None)?;
         self.inner.read_versions(fn_name, args, from, to)

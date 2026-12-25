@@ -8,6 +8,14 @@ Requires the unreleased datumesh-core and datumesh-formula of the class layer.
   `super` calls read, and binds them with the class in one transaction. This holds for methods given by hash too; one that reads
   `super` as the parent has it, where the class sees it otherwise, is refused (`E_CLASS_METHOD`).
 - **The public tests rule** asks no tests of a rebuilt method, whose text is its parent's; the tests a file gives it must pass.
+- **`GET /slice` of a computed method over its class's objects** (`extent.from`, SPEC 5.6, 16.1): the open class keys come from the
+  recorded methods the class names, as of the slice's instant, a page at a time; another open argument needs its `extent`.
+- **A class line that defines a listed method again without its cells** (`extent.from`; the function before has values, the new one
+  none, once the file is written) is answered with a warning that names both functions: `Published::warnings`, and `warning: ...` on
+  the standard error of `publish-stored`. Never a refusal. `publish::list_warnings` gives it for a class bound another way.
+- **The describe index** takes a class's objects from the methods its `extent.from` names.
+- **A class line's override may say the day it applies from**, `"applies_from"` beside its formula (SPEC 16.3): before that day of the
+  books the parent's method answers. It is written into the body; the answers and the descriptor have no new member.
 - **`describe` of a class** carries `linked_from`: the keys typed to it and the methods that return it, of the classes bound here
   now. It is kept in memory and follows the store's change marker, so a class bound by another process is seen at the next
   request; a request that finds nothing moved makes two short reads. Needs the unreleased datumesh-store with
@@ -25,6 +33,11 @@ Requires the unreleased datumesh-core and datumesh-formula of the class layer.
   that reads it answer `E_RETURN_TYPE`. Its correction, a new version of the right type, answers as any version does.
 - **Another mesh's cell with such a version in its history is refused whole**: to leave the version out would let the one
   before it answer for its time.
+
+## Unreleased: a wrong integer, year or month in a request
+
+- **A request with an argument that is not an integer, a year or a month in its one form** (`n=1.5`) answers `bad_request`
+  with `E_CANON_INTEGER`, `E_CANON_YEAR` or `E_CANON_MONTH`; it answered `E_EVAL_UNAVAILABLE`, as if the mesh were at fault.
 
 ## Unreleased: a slice of a computed method
 

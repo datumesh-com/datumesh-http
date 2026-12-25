@@ -105,8 +105,14 @@ fn two_binds_of_one_name_at_one_instant_conflict_and_a_skip_stays_a_skip() {
 /// file), then the failing last line.
 fn good_prefix(lite: &Lite) -> Vec<String> {
     std::fs::write(lite.path("good.txt"), b"good blob").unwrap();
+    // A blob is a value of a function that returns a blob (SPEC 8.1, "a value is of its function's type").
+    let blob_sig = rate_sig().replace(
+        r#""returns":{"type":"number","unit":{"of":{"arg":"quote"},"per":{"arg":"base"}}}"#,
+        r#""returns":"blob""#,
+    );
+    assert!(blob_sig.contains(r#""returns":"blob""#), "{blob_sig}");
     vec![
-        function_line(F, &rate_sig(), None),
+        function_line(F, &blob_sig, None),
         blob_cell(F, "good.txt", NOW),
         function_line(G, &rate_sig(), None),
         rate_cell(G, "1.0832", Some(NOW), Some(NOW), None),
