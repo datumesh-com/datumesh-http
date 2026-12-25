@@ -614,6 +614,19 @@ impl<S: Store + ?Sized> World for Run<'_, S> {
         Ok(members)
     }
 
+    fn members_at(&mut self, slice: &SliceKey, cells: &[Args]) -> Result<Vec<(Args, Version)>, Stop<RunError>> {
+        let mut out = Vec::with_capacity(cells.len());
+        for args in cells {
+            let cell = CellKey { name: slice.name.clone(), args: args.clone() };
+            let Some(v) = self.read(&cell, None)? else { return Err(Stop::Code(Code::Absent)) };
+            out.push((args.clone(), v));
+        }
+        if out.is_empty() {
+            self.events.insert(format!("empty:{}", slice.name));
+        }
+        Ok(out)
+    }
+
     fn versions(&mut self, cell: &CellKey, _from: &str, _to: &str) -> Result<Vec<Version>, Stop<RunError>> {
         Err(Stop::World(RunError(format!("the versions of {} are not read by a test run", cell.name))))
     }

@@ -348,6 +348,19 @@ impl<'a> Run<'a> {
     }
 }
 
+impl Run<'_> {
+    /// The cells `cells` of a computed function's slice, each evaluated, each with a value.
+    fn each(&mut self, slice: &SliceKey, cells: &[Args]) -> Result<Vec<(Args, Version)>, Stop<CalcError>> {
+        let mut out = Vec::with_capacity(cells.len());
+        for args in cells {
+            let key = CellKey { name: slice.name.clone(), args: args.clone() };
+            let Some(v) = self.read(&key, None)? else { return Err(Stop::Code(Code::Absent)) };
+            out.push((args.clone(), v));
+        }
+        Ok(out)
+    }
+}
+
 impl World for Run<'_> {
     type Error = CalcError;
 
@@ -436,14 +449,7 @@ impl World for Run<'_> {
         let b = self.compile(&slice.name, &hash).map_err(Stop::World)?;
         let members = if b.compiled.is_some() {
             // A computed function's slice: every cell of its extent, each evaluated, each with a value.
-            let argsets = eval::extent_cells(&b.function, slice).map_err(Stop::Code)?;
-            let mut out = Vec::with_capacity(argsets.len());
-            for args in argsets {
-                let key = CellKey { name: slice.name.clone(), args: args.clone() };
-                let Some(v) = self.read(&key, None)? else { return Err(Stop::Code(Code::Absent)) };
-                out.push((args, v));
-            }
-            out
+            self.each(slice, &eval::extent_cells(&b.function, slice).map_err(Stop::Code)?)?
         } else {
             // A slice read once per run is remembered (7a (iii)); its fuel is charged below, on every read.
             let key = format!("{slice:?}|{hash}");
@@ -457,6 +463,16 @@ impl World for Run<'_> {
                 }
             }
         };
+        self.charge(members.len() as u64)?;
+        Ok(members)
+    }
+
+    fn members_at(&mut self, slice: &SliceKey, cells: &[Args]) -> Result<Vec<(Args, Version)>, Stop<CalcError>> {
+        self.charge(1)?;
+        if let Some(e) = self.refusal(&slice.name, &slice.name) {
+            return Err(Stop::World(e));
+        }
+        let members = self.each(slice, cells)?;
         self.charge(members.len() as u64)?;
         Ok(members)
     }

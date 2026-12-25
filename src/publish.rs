@@ -70,9 +70,12 @@ use datumesh_core::{
     Scalar, SigningKey, Source, Type,
 };
 use datumesh_engine::{Clock, SystemClock};
-use datumesh_formula::definition::{define_subclasses, Callee, Callees, ClassCallee, ClassDraft, SubclassSpec};
+use datumesh_formula::definition::{
+    applying_from, define_subclasses, method_function, Callee, Callees, ClassCallee, ClassDraft, SubclassSpec,
+};
 use datumesh_store::{Binding, CellWrite, FunctionTest, Namespace, Store};
 
+use crate::objects::Objects;
 use crate::testrun::{self, run_test, Overlay, Ran, RowWrite, TestSpec};
 
 use crate::config::ConfigError;
@@ -102,7 +105,7 @@ fn publish_lanes() -> Result<usize, PublishError> {
 
 /// What a run put.
 #[non_exhaustive]
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Published {
     /// Functions newly bound (stored and formula).
     pub functions: usize,
@@ -120,6 +123,64 @@ pub struct Published {
     pub blob_bytes: u64,
     /// Descriptors newly put by descriptor lines (since 0.3.1); a re-run counts 0.
     pub descriptors: u64,
+    /// What the run did that its author may not have meant, in words ([`list_warnings`]); never a refusal.
+    pub warnings: Vec<String>,
+}
+
+impl std::fmt::Debug for Published {
+    /// As derived, with `warnings` only when there is one: a run without any reads as it did.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut d = f.debug_struct("Published");
+        d.field("functions", &self.functions)
+            .field("classes", &self.classes)
+            .field("cells", &self.cells)
+            .field("receipts", &self.receipts)
+            .field("versions", &self.versions)
+            .field("blobs", &self.blobs)
+            .field("blob_bytes", &self.blob_bytes)
+            .field("descriptors", &self.descriptors);
+        if !self.warnings.is_empty() {
+            d.field("warnings", &self.warnings);
+        }
+        d.finish()
+    }
+}
+
+/// The lists of objects (SPEC 16.1, `extent.from`) that the class `name`, bound to `class` in place of the class with
+/// hash `old`, has lost: for each method of the list whose function is another than before, a warning when the function
+/// before has cells with a value and the new one has none. The objects are the cells of the function the class names,
+/// so every sum over them is over none until its cells are recorded again. Two short reads a method, of the store as it
+/// is: asked after the writes of a file, which may carry the cells.
+pub fn list_warnings<S: Store + ?Sized>(
+    store: &S,
+    name: &str,
+    old: &str,
+    class: &ClassDescriptor,
+) -> Result<Vec<String>, String> {
+    let callers = Callers::of_store(store);
+    let mut out = Vec::new();
+    let Some(before) = callers.class_descriptor(old)? else { return Ok(out) };
+    for m in class.extent.iter().flat_map(|e| &e.from) {
+        let (Some(was), Some(is)) = (before.methods.get(m), class.methods.get(m)) else { continue };
+        if was == is {
+            continue;
+        }
+        let has_objects = |d: &ClassDescriptor, hash: &str| -> Result<bool, String> {
+            let Some(function) = method_function(name, d, m, &callers)? else { return Ok(false) };
+            let keys = d.order.iter().map(|k| (k.clone(), Arg::Slice)).collect();
+            Objects::new(store, std::iter::once((function.as_str(), hash)), &keys, END, 1)
+                .and_then(|mut o| o.next())
+                .map(|o| o.is_some())
+                .map_err(|e| e.as_str().to_string())
+        };
+        if has_objects(&before, was)? && !has_objects(class, is)? {
+            out.push(format!(
+                "{name} lists its objects by {m}, which is now the function {is} and has no recorded values; the function \
+                 it was, {was}, has some. The class has no objects until values of {m} are recorded again"
+            ));
+        }
+    }
+    Ok(out)
 }
 
 /// How a run reads the clock and whether it backfills (CONTRACT-1.8b H1).
@@ -888,6 +949,8 @@ struct Planner<'a, S: Store + ?Sized> {
     formulas: Vec<(usize, String, String)>,
     /// The methods rebuilt for the file's classes (16.3), whose text no line gives: as `formulas`.
     rebuilt: Vec<(usize, String, String)>,
+    /// The classes bound in place of another: the name, the hash before, and the class ([`list_warnings`]).
+    replaced: Vec<(String, String, ClassDescriptor)>,
 }
 
 impl<S: Store + ?Sized> Planner<'_, S> {
@@ -1068,11 +1131,12 @@ impl<S: Store + ?Sized> Planner<'_, S> {
     }
 
     /// The methods of a class line written inline (CONTRACT-classes-round K7): `{"stored": <signature>}` and
-    /// `{"formula": <source>, "signature": <signature>}`, each defined as the function `<class>/<m>` (a formula's `this` is the
+    /// `{"formula": <source>, "signature": <signature>}` (an override may add `"applies_from": <day>`, 16.3), each defined as
+    /// the function `<class>/<m>` (a formula's `this` is the
     /// class, checked against the class's draft). Returns the class descriptor with each inline method's function hash in
     /// place of what was written; a function hash is kept as it is. The functions are planned here and bound by the class
-    /// (`bind_class`, one transaction), not by themselves. The formula methods' reads of each other with `this` must not form
-    /// a cycle (16.3): a cycle is refused at the class line.
+    /// (`bind_class`, one transaction), not by themselves. The formula methods may read each other with `this`; a circle
+    /// that changes no argument is refused at the class line (16.3).
     ///
     /// A class with a parent goes the same way, whatever form its methods have (16.3, the class layer): the parent's
     /// formulas that an override reaches are defined again as this class's, and what `super` reads as its `super_` methods.
@@ -1107,6 +1171,8 @@ impl<S: Store + ?Sized> Planner<'_, S> {
         // The draft's methods (the formulas' signatures, and the function hashes of the methods already known).
         let mut sigs: Vec<(String, Value)> = Vec::new();
         let mut formulas: Vec<(String, String, Value)> = Vec::new();
+        // The day an override applies from (16.3), by method.
+        let mut days: Vec<(String, String)> = Vec::new();
         let mut stored: Vec<(String, String, Vec<u8>)> = Vec::new();
         for (m, v) in written {
             let fq = format!("{class}/{m}");
@@ -1120,6 +1186,11 @@ impl<S: Store + ?Sized> Planner<'_, S> {
                 }
                 Value::Object(o) => {
                     let get = |k: &str| o.iter().find(|(x, _)| x == k).map(|(_, y)| y);
+                    match (get("applies_from"), get("formula")) {
+                        (None, _) => {}
+                        (Some(Value::String(d)), Some(_)) => days.push((m.clone(), d.clone())),
+                        _ => return Err(err(format!("{fq}: applies_from is a day, beside a formula (16.3)"))),
+                    }
                     match (get("stored"), get("formula"), get("signature")) {
                         (Some(sig), None, None) => {
                             let fd = FunctionDescriptor::from_value(&stored_value(sig)).map_err(|e| err(format!("{fq}: {e}")))?;
@@ -1173,6 +1244,13 @@ impl<S: Store + ?Sized> Planner<'_, S> {
                 if !order.iter().any(|x| x.as_str() == o.as_str()) {
                     order.push(o.clone());
                 }
+            }
+        }
+        let key_order: Vec<String> = order.iter().filter_map(|k| k.as_str().map(str::to_string)).collect();
+        for (m, day) in &days {
+            for (_, source, sig) in formulas.iter_mut().filter(|(f, _, _)| f == m) {
+                *source =
+                    applying_from(m, source, sig, &key_order, day).map_err(|e| err(format!("define {class}: {e}")))?;
             }
         }
         // The formula crate orders the methods, tells the inherited ones (a formula that comes to the parent's hash) and
@@ -1285,8 +1363,12 @@ impl<S: Store + ?Sized> Planner<'_, S> {
         let hash = def.class_hash.clone();
         let methods: Vec<(String, String)> =
             def.descriptor.methods.iter().map(|(m, fh)| (format!("{name}/{m}"), fh.clone())).collect();
-        let bind = current_class(self.store, &self.sim, name).map_err(err)?.as_deref() != Some(hash.as_str());
+        let current = current_class(self.store, &self.sim, name).map_err(err)?;
+        let bind = current.as_deref() != Some(hash.as_str());
         if bind {
+            if let Some(old) = current {
+                self.replaced.push((name.to_string(), old, def.descriptor.clone()));
+            }
             self.check_bind(n, name, &start, true)?;
             // bind_class binds every method in the same transaction (the store's rule).
             for (mname, _) in &methods {
@@ -2141,9 +2223,10 @@ fn planned_lines<S: Store + ?Sized>(
         tests: Vec::new(),
         formulas: Vec::new(),
         rebuilt: Vec::new(),
+        replaced: Vec::new(),
     };
     planner.run(&lines)?;
-    let Planner { ops, binds, tests, formulas, rebuilt, .. } = planner;
+    let Planner { ops, binds, tests, formulas, rebuilt, replaced, .. } = planner;
     if opts.backfill.is_some() {
         backfill_check(store, &binds)?;
     }
@@ -2151,7 +2234,14 @@ fn planned_lines<S: Store + ?Sized>(
     // refused before anything is written (Build 2 Part 3, D8).
     let overlay = overlay_of(&ops)?;
     let rows = check_tests(store, &overlay, &tests, &formulas, &rebuilt, host, &now, checked)?;
-    let (out, written) = write_ops(store, &ops)?;
+    let (mut out, written) = write_ops(store, &ops)?;
+    for (name, old, class) in &replaced {
+        // The file is written: a warning that cannot be worked out is told to the log and refuses nothing.
+        match list_warnings(store, name, old, class) {
+            Ok(w) => out.warnings.extend(w),
+            Err(e) => tracing::warn!(target: "datumesh_http", error = %e, class = %name, "the class's list of objects"),
+        }
+    }
     index_cell_values(store, &ops).map_err(|e| PublishError::at(0, format!("catalogue: {e}")))?;
     testrun::apply_rows(store, &rows, &now).map_err(|e| PublishError::at(0, format!("tests: {e}")))?;
     let rebound: Vec<String> = ops

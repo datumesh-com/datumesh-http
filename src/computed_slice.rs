@@ -1,6 +1,7 @@
 //! A slice of a computed method (a formula, or any function whose `lang` is not `stored`): the ids its definition lists
-//! (`extent`, SPEC 15.13 "Extents") in key order, each answered as its own question, as `/cell` answers it: its own fuel,
-//! its own receipt, its own trust (5.6; the page claims nothing about a total).
+//! (`extent`, SPEC 15.13 "Extents"), or for the keys of a class that lists its objects (`extent.from`, 16.1) the objects
+//! it has as of the instant ([`crate::objects`]), in key order, each answered as its own question, as `/cell` answers it:
+//! its own fuel, its own receipt, its own trust (5.6; the page claims nothing about a total).
 //!
 //! **A member without a value does not appear, and the answer says so.** `omitted` is `{"count", "reasons"}` (a name of
 //! ours, provisional): how many ids gave no member, and how many for each fault, error code or outcome. It counts **this
@@ -9,6 +10,14 @@
 //! `get` evaluates the whole list for its summary, and its `omitted` counts the whole list.) CSV carries it as the headers
 //! `x-datumesh-omitted` (the count) and `x-datumesh-omitted-reasons`, Arrow as the schema metadata `omitted` and
 //! `omitted_reasons`.
+//!
+//! **What a page costs.** Over an `extent`: nothing is read for the ids. Over a class's objects: the class as bound at the
+//! instant (its binding, its descriptor and its parents'), then for each method the class lists, one page of the store's
+//! index, of as many rows as the page asks for (50 to 1,000), and another when the walk goes past it; where another
+//! argument's ids stand between two class keys, that for each of them. What is held is those pages, never the list. Either way each id is answered as one `/cell`
+//! read is, so the work of a page grows with the ids it walks, never with the class: at most the page's members, the ids
+//! with no value among them, and the one after. The list is read as of the slice's instant, which `next` carries, so a
+//! walk is of one list however long it takes.
 //!
 //! **The time budget** ([`crate::Config::budget`]) cuts a page short, never fails it: the members done, and a `next`. A
 //! CSV or Arrow answer with more members after it says so: the `Link` to the next page when a `limit` was named or the
@@ -25,6 +34,7 @@ use datumesh_formula::eval::{cmp_scalar, extent_cells, PatternArg, SliceKey};
 use crate::call::Target;
 use crate::envelope::{self, Bytes, Cache, Reply};
 use crate::mesh::{Inner, ReceiptInfo};
+use crate::objects::ObjectCells;
 use crate::slice::{self, Form, Row, SliceQuery, SliceReply};
 
 /// The most cells a slice of a computed method enumerates (15.13).
@@ -53,13 +63,65 @@ fn reasons_text(o: &Omitted) -> String {
 }
 
 /// Why a slice's cells cannot be listed.
-enum NoList {
+pub(crate) enum NoList {
     /// The open argument with no `extent`.
     NoIds(String),
     /// More than [`MAX_CELLS`] cells.
     TooMany,
     /// The descriptor's extent does not read.
     Broken,
+    /// The store failed.
+    Failed(ErrorCode),
+}
+
+/// The cells of a page's walk, in key order.
+enum Ids<'a> {
+    /// Those of an extent, from an index on.
+    Extent(Cells, u64),
+    /// Those at a class's objects.
+    Objects(Box<ObjectCells<'a>>),
+}
+
+impl Ids<'_> {
+    /// The next cell's arguments.
+    fn next(&mut self) -> Result<Option<Args>, ErrorCode> {
+        match self {
+            Ids::Extent(cells, at) => {
+                let i = *at;
+                *at += 1;
+                Ok((i < cells.total).then(|| cells.args(i)))
+            }
+            Ids::Objects(cells) => cells.next(),
+        }
+    }
+}
+
+/// The ids the definition of a slice's function lists (its `extent`s).
+pub(crate) struct Listed {
+    name: String,
+    function: datumesh_formula::Function,
+}
+
+impl Listed {
+    fn of(target: &Target) -> Result<Listed, NoList> {
+        let descriptor = target.bound.descriptor.to_value();
+        let function = datumesh_formula::Function::from_value(&descriptor).map_err(|_| NoList::Broken)?;
+        Ok(Listed { name: target.fn_name(), function })
+    }
+
+    /// The ids of the argument `arg`, ascending.
+    pub(crate) fn ids(&self, arg: &str) -> Result<Vec<Scalar>, NoList> {
+        if self.function.signature.args.get(arg).is_none_or(|d| d.extent.is_none()) {
+            return Err(NoList::NoIds(arg.to_string()));
+        }
+        let one =
+            SliceKey { name: self.name.clone(), args: [(arg.to_string(), PatternArg::Open)].into_iter().collect() };
+        let cells = extent_cells(&self.function, &one).map_err(|c| match c {
+            datumesh_formula::Code::Unbounded => NoList::TooMany,
+            _ => NoList::Broken,
+        })?;
+        Ok(cells.into_iter().filter_map(|mut c| c.remove(arg)).collect())
+    }
 }
 
 /// The cells of a computed method's slice, by index in key order (15.13: the arguments in ascending name order, the last
@@ -70,28 +132,13 @@ struct Cells {
 }
 
 impl Cells {
-    fn of(target: &Target) -> Result<Cells, NoList> {
-        let descriptor = target.bound.descriptor.to_value();
-        let f = datumesh_formula::Function::from_value(&descriptor).map_err(|_| NoList::Broken)?;
+    fn of(target: &Target, listed: &Listed) -> Result<Cells, NoList> {
         let mut lists = Vec::with_capacity(target.cell.args.len());
         let mut total: u64 = 1;
         for (name, a) in &target.cell.args {
             let values = match a {
                 Arg::Value(v) => vec![v.clone()],
-                Arg::Slice => {
-                    if f.signature.args.get(name).is_none_or(|d| d.extent.is_none()) {
-                        return Err(NoList::NoIds(name.clone()));
-                    }
-                    let one = SliceKey {
-                        name: target.fn_name(),
-                        args: [(name.clone(), PatternArg::Open)].into_iter().collect(),
-                    };
-                    let cells = extent_cells(&f, &one).map_err(|c| match c {
-                        datumesh_formula::Code::Unbounded => NoList::TooMany,
-                        _ => NoList::Broken,
-                    })?;
-                    cells.into_iter().filter_map(|mut c| c.remove(name)).collect()
-                }
+                Arg::Slice => listed.ids(name)?,
             };
             total = total.saturating_mul(values.len() as u64);
             lists.push((name.clone(), values));
@@ -196,41 +243,42 @@ impl Inner {
 
     /// The ids from `from` on, until the page has `n` members, the budget has passed, or the list ends. An id with no
     /// value is counted by the page it lies in: one after the page's last member is the next page's, when there is one.
-    fn walk(&self, target: &Target, cells: &Cells, open: &[String], from: u64, n: usize, now: &str) -> Walk {
+    fn walk(&self, target: &Target, mut ids: Ids, open: &[String], n: usize, now: &str) -> Result<Walk, ErrorCode> {
         let started = Instant::now();
         let mut w = Walk::default();
         // The ids with no value since the last member, and whether one of them may pass.
         let mut tail = Reasons::new();
         let mut tail_passing = false;
         let mut late_tries = 0;
-        let key = |i: u64| -> Vec<Scalar> {
-            let args = cells.args(i);
+        let key = |args: &Args| -> Vec<Scalar> {
             open.iter().filter_map(|k| args.get(k).and_then(Arg::scalar).cloned()).collect()
         };
-        let mut last = from;
-        for i in from..cells.total {
+        // The key of the last member, and of the last id tried.
+        let (mut last, mut tried) = (Vec::new(), Vec::new());
+        while let Some(args) = ids.next()? {
             let late = started.elapsed() >= self.config.budget;
             if late {
                 if late_tries == LOOK_AHEAD {
                     // No member found after the budget: the page ends at the last id tried.
-                    w.next = Some(key(i - 1));
+                    w.next = Some(tried);
                     w.cut = true;
                     break;
                 }
                 late_tries += 1;
             }
-            match self.slice_member(&target.member(cells.args(i)), now) {
+            tried = key(&args);
+            match self.slice_member(&target.member(args), now) {
                 One::Member(m) => {
                     let full = w.members.len() >= n;
                     if full || (late && !w.members.is_empty()) {
-                        w.next = Some(key(last));
+                        w.next = Some(last);
                         w.cut = !full;
-                        return w;
+                        return Ok(w);
                     }
                     w.members.push(*m);
                     move_reasons(&mut w.omitted, &mut tail);
                     w.passing |= std::mem::take(&mut tail_passing);
-                    last = i;
+                    last = tried.clone();
                 }
                 One::None(why, passing) => {
                     *tail.entry(why).or_default() += 1;
@@ -240,7 +288,7 @@ impl Inner {
         }
         move_reasons(&mut w.omitted, &mut tail);
         w.passing |= tail_passing;
-        w
+        Ok(w)
     }
 
     /// The answer to a slice of a computed method, in the form asked. `a` is the instant it answers as of.
@@ -252,26 +300,46 @@ impl Inner {
         a: &str,
         now: &str,
     ) -> SliceReply {
-        let cells = match Cells::of(target) {
-            Ok(c) => c,
-            Err(why) => return no_list(target, &why).into(),
-        };
-        let open = slice::open_args(target);
-        let from = match &q.after {
-            None => 0,
-            Some(c) => {
-                let key = slice::parse_cursor(c).filter(|k| k.len() == open.len());
-                match key.and_then(|k| cells.after(&k, &open)) {
-                    Some(i) => i,
-                    None => return envelope::bad_request_reply(ErrorCode::ParseUri).into(),
-                }
-            }
-        };
         let n = match q.form {
             Form::Json => q.limit.unwrap_or(self.config.slice_page).clamp(1, crate::config::MAX_SLICE_PAGE),
             _ => self.whole_slice_page(q),
         };
-        let w = self.walk(target, &cells, &open, from, n, now);
+        let open = slice::open_args(target);
+        let bad_cursor = || SliceReply::from(envelope::bad_request_reply(ErrorCode::ParseUri));
+        let after = match &q.after {
+            None => None,
+            Some(c) => match slice::parse_cursor(c).filter(|k| k.len() == open.len()) {
+                Some(k) => Some(k),
+                None => return bad_cursor(),
+            },
+        };
+        let listed = match Listed::of(target) {
+            Ok(l) => l,
+            Err(why) => return no_list(target, &why).into(),
+        };
+        let ids = match Cells::of(target, &listed) {
+            Ok(cells) => match after.map_or(Some(0), |k| cells.after(&k, &open)) {
+                Some(from) => Ids::Extent(cells, from),
+                None => return bad_cursor(),
+            },
+            // An argument with no ids: a key of a class that lists its objects.
+            Err(NoList::NoIds(arg)) => {
+                let after = match after.map(|k| typed_cursor(target, &open, k)) {
+                    None => None,
+                    Some(Some(at)) => Some(at),
+                    Some(None) => return bad_cursor(),
+                };
+                match self.object_cells(target, &listed, arg, a, after, n + 1) {
+                    Ok(cells) => Ids::Objects(Box::new(cells)),
+                    Err(why) => return no_list(target, &why).into(),
+                }
+            }
+            Err(why) => return no_list(target, &why).into(),
+        };
+        let w = match self.walk(target, ids, &open, n, now) {
+            Ok(w) => w,
+            Err(code) => return envelope::error_reply(code).into(),
+        };
         // Never a page that hides what it left out: a reason core does not know fails the answer.
         let omitted = match (!w.omitted.is_empty()).then(|| Omitted::new(w.omitted)).transpose() {
             Ok(o) => o,
@@ -339,6 +407,12 @@ impl Inner {
     }
 }
 
+/// The open arguments a cursor is at; `None` when a value is not of its argument's type.
+fn typed_cursor(target: &Target, open: &[String], cursor: Vec<Scalar>) -> Option<Args> {
+    let declared = &target.bound.descriptor.signature.args;
+    open.iter().zip(cursor).map(|(k, v)| (declared.get(k)?.ty == v.ty()).then(|| (k.clone(), Arg::Value(v)))).collect()
+}
+
 /// The refusal of a slice whose cells cannot be listed (5.6): `bad_request` with `E_FORMULA_UNBOUNDED` and, in `detail`,
 /// what to do.
 fn no_list(target: &Target, why: &NoList) -> Reply {
@@ -346,12 +420,14 @@ fn no_list(target: &Target, why: &NoList) -> Reply {
     let detail = match why {
         NoList::NoIds(arg) => format!(
             "{name} is computed, and its definition lists no ids for the argument {arg}: give the argument a value, or \
-             define it again with an extent on {arg} (\"extent\": [\"...\"], or {{\"hi\": ..., \"lo\": ...}})"
+             define it again with an extent on {arg} (\"extent\": [\"...\"], or {{\"hi\": ..., \"lo\": ...}}), or, \
+             where {arg} is a key of its class, name in the class's extent.from the recorded methods that list its objects"
         ),
         NoList::TooMany => format!(
             "the slice of {name} lists more than {MAX_CELLS} cells by its extent: give one of its open arguments a value"
         ),
         NoList::Broken => return envelope::error_reply(ErrorCode::EvalUnavailable),
+        NoList::Failed(code) => return envelope::error_reply(*code),
     };
     // A detail over its 1024 bytes (a very long name) is left out; the code stays.
     match Answer::unbounded_slice(Some(&detail)).or_else(|_| Answer::unbounded_slice(None)) {
