@@ -23,7 +23,6 @@ use common::pub031::{keys, snapshot};
 use common::readpath::*;
 use common::world::call_path;
 use crworld::*;
-use datumesh_store::Store;
 use serde_json::{json, Value};
 
 fn shop(name: &str) -> String {
@@ -333,10 +332,7 @@ async fn describe_names_where_a_rebuilt_method_came_from() {
     assert_eq!(d.status, 200, "{}", d.text);
     let rf = &d.v["rebuilt_from"];
     assert_eq!(rf["super_a"], json!(format!("{base}/a")), "{}", d.text);
-    for m in ["c", "none"] {
-        // c reads a, which S writes: rebuilt (it reads S/a); none reads nothing overridden: absent
-        let _ = m;
-    }
+    // c reads a, which S writes: rebuilt; none reads nothing overridden: absent (below)
     assert_eq!(rf["c"], json!(format!("{base}/c")));
     assert!(rf.get("none").is_none() && rf.get("a").is_none() && rf.get("b").is_none(), "{rf}");
     // method entries: the same members for a rebuilt method as for a method the parent holds
@@ -407,8 +403,6 @@ async fn a_subclass_without_an_override_of_a_read_method_rebuilds_nothing() {
     let bh = base_world(&lite, json!({}));
     let (base, s) = (shop("base"), shop("sub"));
     publish(&lite, "sub.jsonl", &[class_over(&s, Some(&bh), vec![("extra", formula("1"))], json!({}))], NOW).unwrap();
-    let d = lite.store.resolve_class_binding(&s, END).unwrap().expect("bound");
-    let _ = d;
     let m = build_served(lite, None, |_| {}).await;
     let a = get(&m, &format!("{s}(A).a()")).await;
     is(&a, "20");
