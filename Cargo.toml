@@ -81,5 +81,5 @@ all-features = true
 
 # CI ON THIS BRANCH ONLY, never in a release: the repair of kept figures, until its versions are on crates.io.
 [patch.crates-io]
-datumesh-store = { git = "https://github.com/datumesh-com/datumesh-store", rev = "87ee3cc8f150994c34ff7e3668fbb94da46f0e89" }
-datumesh-engine = { git = "https://github.com/datumesh-com/datumesh-engine", rev = "73e37958888ff92519fad54e63743246abed5923" }
+datumesh-store = { git = "https://github.com/datumesh-com/datumesh-store", rev = "e185be3298da78f6115d218ce0e5c2052b282422" }
+datumesh-engine = { git = "https://github.com/datumesh-com/datumesh-engine", rev = "d66e816117976c7ce5bc5c9d8017afa9c4686eca" }
