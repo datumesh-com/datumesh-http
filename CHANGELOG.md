@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased: a long process
+
+- **The mesh's own caches have a limit in bytes** (`DATUMESH_KEPT_MB`, `MeshBuilder::kept_megabytes`). They were limited by
+  number only, up to about 131,000 answers and as many parsed targets, so a long process kept growing. The receipts served
+  with their envelopes, the latest and the last good answers, parsed targets and descriptors now take at most half of
+  the setting together, by an estimate; the encoded slices a quarter (64 MB at the default, as before). With 0 nothing is
+  kept there either. No figure changes; with a small value fewer answers can be served as `stale`.
+
 ## Unreleased: late binding and `super` (the class layer, SPEC 16.3)
 
 Requires the unreleased datumesh-core and datumesh-formula of the class layer.
