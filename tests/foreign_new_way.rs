@@ -171,6 +171,11 @@ fn fetches(text: &str) -> f64 {
     metric(text, "datumesh_peer_fetches_total")
 }
 
+async fn ask_tot(a: &Node) -> Resp {
+    let path = format!("/cell/{A}/tot");
+    a.get(&path).await
+}
+
 fn part_sig() -> String {
     r#"{"args":{"k":{"extent":["x","y"],"type":"string","valid":false}},"order":["k"],"returns":{"type":"number","unit":"1"}}"#
         .to_string()
@@ -194,8 +199,7 @@ async fn case_5_a_sum_over_a_computed_method_follows_the_foreign_cell() {
         a.put_value(&format!("{A}/b"), &kk, n("10"), TX1);
         b.put_value(&format!("{B}/c"), &kk, n("10"), TX1);
     }
-    let ask = |a: &Node| a.get(&format!("/cell/{A}/tot"));
-    let r = ask(&a).await;
+    let r = ask_tot(&a).await;
     assert_eq!(
         r.json().get("receipt").and_then(|x| x.get("value")).and_then(Value::as_str),
         Some("20"),
@@ -205,11 +209,11 @@ async fn case_5_a_sum_over_a_computed_method_follows_the_foreign_cell() {
     for id in ["x", "y"] {
         a.put_value(&format!("{A}/a"), &args(&[("k", s(id))]), n("2"), TX2);
     }
-    let r = ask(&a).await;
+    let r = ask_tot(&a).await;
     assert_eq!(r.json().get("receipt").and_then(|x| x.get("value")).and_then(Value::as_str), Some("20"));
     b.put_value(&format!("{B}/c"), &args(&[("k", s("y"))]), n("99"), TX3);
     after_the_lifetime().await;
-    let r = ask(&a).await;
+    let r = ask_tot(&a).await;
     assert_eq!(
         r.json().get("receipt").and_then(|x| x.get("value")).and_then(Value::as_str),
         Some("109"),
