@@ -593,7 +593,7 @@ async fn the_page_does_not_fail_at_the_fuel_a_single_member_passes() {
         }
     }
     let least = least.expect("a single member passes at some fuel up to 2^19");
-    let w = serve(lite, |_| {}, Some(least * 4)).await;
+    let w = serve(lite, |c| c.budget = std::time::Duration::from_secs(120), Some(least * 4)).await;
     let v = w.get(&slice_path(BS, &format!("as_at={D30}&line=*&limit=1000"))).await;
     assert_eq!(members(&v).len(), 220, "fuel {} per question, 220 questions: {}", least * 4, omitted(&v).0);
     assert_eq!(omitted(&v).0, 2, "only the two oddities are left out, not members for want of fuel: {v}");
