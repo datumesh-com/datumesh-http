@@ -174,6 +174,7 @@ mod manifest_route;
 mod marks;
 mod mesh;
 mod metrics;
+mod objects;
 mod pool;
 pub mod publish;
 mod reserved;

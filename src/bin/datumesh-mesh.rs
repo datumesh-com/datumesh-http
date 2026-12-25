@@ -129,6 +129,9 @@ fn main() {
             let t = std::time::Instant::now();
             let p = datumesh_http::publish::publish_stored_checked_lanes(&s, &key, &host, &owned, std::path::Path::new(file), &opts)
                 .unwrap_or_else(|e| fail(e));
+            for w in &p.warnings {
+                eprintln!("warning: {w}");
+            }
             println!(
                 "{{\"blob_bytes\":{},\"blobs\":{},\"cells\":{},\"classes\":{},\"descriptors\":{},\"functions\":{},\"receipts\":{},\"seconds\":{:.1},\"versions\":{}}}",
                 p.blob_bytes, p.blobs, p.cells, p.classes, p.descriptors, p.functions, p.receipts, t.elapsed().as_secs_f64(), p.versions
