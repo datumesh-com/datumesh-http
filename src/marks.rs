@@ -51,6 +51,8 @@ pub(crate) struct Marks {
     pub(crate) series: Slot,
     /// The object index.
     pub(crate) index: Slot,
+    /// What points at each class (`links`, read by a request).
+    pub(crate) links: Slot,
 }
 
 /// What a run records once it has worked: the marker it began at and the writers in flight when it was read. A `None`

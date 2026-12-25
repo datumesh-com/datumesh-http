@@ -19,7 +19,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use datumesh_core::json::{self, Value};
-use datumesh_core::{Answer, Arg, Args, ErrorCode, Receipt, Scalar, Slice, SlicePage};
+use datumesh_core::{Answer, Arg, Args, ErrorCode, Omitted, Receipt, Scalar, Slice, SlicePage};
 use datumesh_formula::eval::{cmp_scalar, extent_cells, PatternArg, SliceKey};
 
 use crate::call::Target;
@@ -32,47 +32,24 @@ const MAX_CELLS: u64 = 1_048_576;
 /// The ids tried after the budget has passed, to find whether a member follows, before the page ends where it is.
 const LOOK_AHEAD: usize = 256;
 
-/// The ids that gave no member, and why.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Omitted {
-    count: u64,
-    reasons: BTreeMap<String, u64>,
+/// The ids that gave no member, by reason: core's [`Omitted`] once there is one.
+type Reasons = BTreeMap<String, u64>;
+
+/// Adds what `from` counted to `to`, and empties it.
+fn move_reasons(to: &mut Reasons, from: &mut Reasons) {
+    for (k, n) in std::mem::take(from) {
+        *to.entry(k).or_default() += n;
+    }
 }
 
-impl Omitted {
-    fn add(&mut self, reason: String) {
-        self.count += 1;
-        *self.reasons.entry(reason).or_default() += 1;
-    }
+/// `omitted` in the CSV and Arrow forms: the reasons as JSON and as a header's text.
+fn reasons_json(o: &Omitted) -> String {
+    let v = Value::Object(o.reasons.iter().map(|(k, n)| (k.clone(), envelope::num(*n))).collect());
+    String::from_utf8(v.to_jcs()).unwrap_or_default()
+}
 
-    /// Adds what `other` counted, and empties it.
-    fn take(&mut self, other: &mut Omitted) {
-        let other = std::mem::take(other);
-        self.count += other.count;
-        for (k, n) in other.reasons {
-            *self.reasons.entry(k).or_default() += n;
-        }
-    }
-
-    fn reasons_value(&self) -> Value {
-        Value::Object(self.reasons.iter().map(|(k, n)| (k.clone(), envelope::num(*n))).collect())
-    }
-
-    fn to_value(&self) -> Value {
-        Value::Object(vec![
-            ("count".to_string(), envelope::num(self.count)),
-            ("reasons".to_string(), self.reasons_value()),
-        ])
-    }
-
-    /// The response headers of the CSV and Arrow forms.
-    fn headers(&self) -> Vec<(&'static str, String)> {
-        if self.count == 0 {
-            return Vec::new();
-        }
-        let reasons: Vec<String> = self.reasons.iter().map(|(k, n)| format!("{k}={n}")).collect();
-        vec![("x-datumesh-omitted", self.count.to_string()), ("x-datumesh-omitted-reasons", reasons.join(", "))]
-    }
+fn reasons_text(o: &Omitted) -> String {
+    o.reasons.iter().map(|(k, n)| format!("{k}={n}")).collect::<Vec<_>>().join(", ")
 }
 
 /// Why a slice's cells cannot be listed.
@@ -175,7 +152,7 @@ impl Member {
 #[derive(Default)]
 struct Walk {
     members: Vec<Member>,
-    omitted: Omitted,
+    omitted: Reasons,
     /// The key a following page goes on after, when there is one.
     next: Option<Vec<Scalar>>,
     /// The budget ended the page, not its size.
@@ -223,7 +200,7 @@ impl Inner {
         let started = Instant::now();
         let mut w = Walk::default();
         // The ids with no value since the last member, and whether one of them may pass.
-        let mut tail = Omitted::default();
+        let mut tail = Reasons::new();
         let mut tail_passing = false;
         let mut late_tries = 0;
         let key = |i: u64| -> Vec<Scalar> {
@@ -251,17 +228,17 @@ impl Inner {
                         return w;
                     }
                     w.members.push(*m);
-                    w.omitted.take(&mut tail);
+                    move_reasons(&mut w.omitted, &mut tail);
                     w.passing |= std::mem::take(&mut tail_passing);
                     last = i;
                 }
                 One::None(why, passing) => {
-                    tail.add(why);
+                    *tail.entry(why).or_default() += 1;
                     tail_passing |= passing;
                 }
             }
         }
-        w.omitted.take(&mut tail);
+        move_reasons(&mut w.omitted, &mut tail);
         w.passing |= tail_passing;
         w
     }
@@ -295,11 +272,19 @@ impl Inner {
             _ => self.whole_slice_page(q),
         };
         let w = self.walk(target, &cells, &open, from, n, now);
+        // Never a page that hides what it left out: a reason core does not know fails the answer.
+        let omitted = match (!w.omitted.is_empty()).then(|| Omitted::new(w.omitted)).transpose() {
+            Ok(o) => o,
+            Err(e) => {
+                tracing::warn!(target: "datumesh_http", error = %e, "omitted");
+                return envelope::error_reply(ErrorCode::EvalUnavailable).into();
+            }
+        };
         // Immutable only when nothing in it can change: an id with no value may have one later (as `/cell`'s
         // `not_covered`), one that failed may answer at the next try.
         let cache = if w.passing {
             Cache::NoStore
-        } else if target.asof().is_some_and(|x| x <= now) && w.omitted.count == 0 {
+        } else if target.asof().is_some_and(|x| x <= now) && omitted.is_none() {
             Cache::Immutable
         } else {
             Cache::Public(self.config.ttl.latest_max_age.as_secs())
@@ -312,15 +297,18 @@ impl Inner {
             let next = w.next.as_deref().map(|k| link("", k));
             let fn_hash = slice.fn_hash().to_string();
             let members = w.members.into_iter().map(|m| m.answer).collect();
-            let page = Answer::page(SlicePage::new(slice, members, next));
-            let mut v = envelope::with_fn_hash(page, Some(&fn_hash)).to_value();
-            if let (Value::Object(m), true) = (&mut v, w.omitted.count > 0) {
-                m.push(("omitted".to_string(), w.omitted.to_value()));
+            let mut page = SlicePage::new(slice, members, next);
+            if let Some(o) = omitted {
+                page = page.with_omitted(o);
             }
-            return Reply::json(200, v.to_jcs(), cache).into();
+            return envelope::answer_reply(&envelope::with_fn_hash(Answer::page(page), Some(&fn_hash)), cache).into();
         }
         let more = w.next.is_some();
-        let mut headers = w.omitted.headers();
+        let mut headers = Vec::new();
+        if let Some(o) = &omitted {
+            headers.push(("x-datumesh-omitted", o.count.to_string()));
+            headers.push(("x-datumesh-omitted-reasons", reasons_text(o)));
+        }
         if more {
             headers.push(("x-datumesh-truncated", "true".to_string()));
         }
@@ -328,10 +316,9 @@ impl Inner {
             (slice::csv_rows(&w.members, Member::row, &open).into_bytes().into(), slice::CSV)
         } else {
             let mut extra = Vec::new();
-            if w.omitted.count > 0 {
-                let reasons = String::from_utf8(w.omitted.reasons_value().to_jcs()).unwrap_or_default();
-                extra.push(("omitted".to_string(), w.omitted.count.to_string()));
-                extra.push(("omitted_reasons".to_string(), reasons));
+            if let Some(o) = &omitted {
+                extra.push(("omitted".to_string(), o.count.to_string()));
+                extra.push(("omitted_reasons".to_string(), reasons_json(o)));
             }
             if more {
                 extra.push(("truncated".to_string(), "true".to_string()));
@@ -352,28 +339,25 @@ impl Inner {
     }
 }
 
-/// The refusal of a slice whose cells cannot be listed: `bad_request` with `E_FORMULA_UNBOUNDED` (15.13's code) and, in
-/// `detail`, what to do. Neither is a member or a code of 5.5's `bad_request`, so a checking client reports it as a
-/// malformed envelope: an error either way, as the `E_EVAL_UNAVAILABLE` it replaces was.
+/// The refusal of a slice whose cells cannot be listed (5.6): `bad_request` with `E_FORMULA_UNBOUNDED` and, in `detail`,
+/// what to do.
 fn no_list(target: &Target, why: &NoList) -> Reply {
     let name = target.fn_name();
     let detail = match why {
         NoList::NoIds(arg) => format!(
             "{name} is computed, and its definition lists no ids for the argument {arg}: give the argument a value, or \
-             define {name} again with an extent on {arg} (\"extent\": [\"...\"], or {{\"hi\": ..., \"lo\": ...}})"
+             define it again with an extent on {arg} (\"extent\": [\"...\"], or {{\"hi\": ..., \"lo\": ...}})"
         ),
-        NoList::TooMany => {
-            format!("the slice of {name} lists more than {MAX_CELLS} cells by its extent: give one of its open arguments a value")
-        }
+        NoList::TooMany => format!(
+            "the slice of {name} lists more than {MAX_CELLS} cells by its extent: give one of its open arguments a value"
+        ),
         NoList::Broken => return envelope::error_reply(ErrorCode::EvalUnavailable),
     };
-    let s = |t: &str| Value::String(t.to_string());
-    let body = Value::Object(vec![
-        ("detail".to_string(), s(&detail)),
-        ("error".to_string(), s("E_FORMULA_UNBOUNDED")),
-        ("outcome".to_string(), s("bad_request")),
-    ]);
-    Reply::json(400, body.to_jcs(), Cache::Public(60))
+    // A detail over its 1024 bytes (a very long name) is left out; the code stays.
+    match Answer::unbounded_slice(Some(&detail)).or_else(|_| Answer::unbounded_slice(None)) {
+        Ok(a) => envelope::answer_reply(&a, Cache::Public(60)),
+        Err(_) => envelope::error_reply(ErrorCode::EvalUnavailable),
+    }
 }
 
 #[cfg(test)]
