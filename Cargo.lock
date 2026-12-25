@@ -460,7 +460,7 @@ dependencies = [
 [[package]]
 name = "datumesh-core"
 version = "0.4.1"
-source = "git+https://github.com/datumesh-com/datumesh-core?rev=693018f0c716c2dfed7612768ff139df0798f65a#693018f0c716c2dfed7612768ff139df0798f65a"
+source = "git+https://github.com/datumesh-com/datumesh-core?rev=11a79c83f02a237536006b8ae1209b97c9ea6813#11a79c83f02a237536006b8ae1209b97c9ea6813"
 dependencies = [
  "curve25519-dalek",
  "sha2",
@@ -480,7 +480,7 @@ dependencies = [
 [[package]]
 name = "datumesh-formula"
 version = "0.8.0"
-source = "git+https://github.com/datumesh-com/datumesh-formula?rev=274c5f3805cb30f5131b0e6f6491d2084e52396f#274c5f3805cb30f5131b0e6f6491d2084e52396f"
+source = "git+https://github.com/datumesh-com/datumesh-formula?rev=736adac952d32077346739dc86386f3122898880#736adac952d32077346739dc86386f3122898880"
 dependencies = [
  "datumesh-core 0.4.1",
  "datumesh-engine",
