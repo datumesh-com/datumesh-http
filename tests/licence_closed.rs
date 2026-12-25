@@ -147,16 +147,15 @@ async fn a_new_cell_after_the_close_is_unlicensed_without_a_restart() {
     let r = a.post("/cells", serde_json::to_vec(&body).unwrap()).await;
     eprintln!("licence_closed: batch after T: {} {}", r.status, r.text());
     let items = r.json();
-    let outcomes: Vec<String> = items
-        .as_array()
-        .map(|v| {
-            v.iter()
-                .map(|e| {
-                    e.get("envelope").and_then(|e| e.get("outcome")).and_then(Value::as_str).unwrap_or("?").to_string()
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let outcomes: Vec<String> = match &items {
+        Value::Array(v) => v
+            .iter()
+            .map(|e| {
+                e.get("envelope").and_then(|e| e.get("outcome")).and_then(Value::as_str).unwrap_or("?").to_string()
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
     if outcomes != ["ok", "unlicensed"] {
         wrong.push(format!("the batch after T gives {outcomes:?}, want [ok, unlicensed]"));
     }
