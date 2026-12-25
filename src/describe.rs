@@ -8,7 +8,8 @@
 //!
 //! Objects are never stored, so the objects the mesh *knows* (the ones an object id or a short id can
 //! name) are the objects of the declared list of each class the mesh has heard of: the stored cells of
-//! the class's `extent.keys` function (or of its first method in name order, when it declares none), read
+//! the class's `extent.keys` function (or of the methods its `extent.from` names, 16.1; or of its first method in name
+//! order, when it declares neither), read
 //! in pages of [`INDEX_PAGE`] by sort key (`slice_page`, CONTRACT-0.5.1 H1). A class holds at most `DATUMESH_INDEX_CLASS_MAX` objects and the
 //! index at most `DATUMESH_INDEX_MAX`; past a cap the class is cut (its first objects in cell-id order are
 //! kept, the cut is logged and counted in `datumesh_object_index_truncated_total`), and its other objects are
