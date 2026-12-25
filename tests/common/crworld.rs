@@ -35,8 +35,51 @@ pub fn class_hash(lite: &Lite, name: &str) -> String {
 
 /// Publishes `lines` as one file at `clock`.
 pub fn publish(lite: &Lite, file: &str, lines: &[String], clock: &'static str) -> Result<Published, PublishError> {
-    let f = write(lite, file, lines);
-    run(lite, &f, clock)
+    // `LATE_LINK` stands for a value recorded before the rule "a value is of its function's type" (SPEC 8.1): the shop's
+    // one link that is a key of another class. Publish refuses it now (`E_KEY_ENCODING`), so it goes into the store
+    // directly, below the check, after the file is published.
+    let late = lines.iter().any(|l| l == LATE_LINK);
+    let kept: Vec<String> = lines.iter().filter(|l| *l != LATE_LINK).cloned().collect();
+    let f = write(lite, file, &kept);
+    let p = run(lite, &f, clock)?;
+    if late {
+        put_late_link(lite, clock);
+    }
+    Ok(p)
+}
+
+/// The line `shop_cells` carries for the link that is put into the store directly (see [`publish`]).
+pub const LATE_LINK: &str = "@@late-link: successor(A2) is a key of the crate class@@";
+
+/// `successor("A2")` = a key of the crate class (not of the product class the method declares), recorded as the latest
+/// version at `clock`, signed by the mesh, with no check.
+fn put_late_link(lite: &Lite, clock: &str) {
+    use datumesh_core::{Arg, Cell, ReceiptBuilder, Scalar, Type};
+    let ns = product();
+    let cell = Cell {
+        ns: ns.clone(),
+        fn_name: "successor".into(),
+        fn_hash: fn_hash(lite, &format!("{ns}/successor")),
+        args: [("sku".to_string(), Arg::Value(Scalar::from_lexical(Type::String, "A2").unwrap()))]
+            .into_iter()
+            .collect(),
+    };
+    let to = format!(r#"{}(id:"c1")"#, crate_class());
+    let r = ReceiptBuilder::new()
+        .cell(cell.clone())
+        .value(Scalar::from_lexical(Type::String, &to).unwrap())
+        .valid(Default::default())
+        .asof(clock)
+        .tx(clock)
+        .issued(clock)
+        .publisher(&ns)
+        .signer_host(HOST)
+        .licence("CC0-1.0")
+        .summary("Synthetic test data.")
+        .sign(&lite.key)
+        .unwrap();
+    let h = lite.store.put_receipt(&crate::common::receipt_json(&r)).unwrap();
+    lite.store.put_version(&cell.id(), clock, &h).unwrap();
 }
 
 pub fn formula_line(name: &str, source: &str, signature: &str) -> String {
@@ -422,7 +465,7 @@ pub fn shop_cells() -> Vec<String> {
         price_cell_of("K1", SHOP_DAY, "6"),
         successor_cell("A1", &pk("P1")),
         successor_cell("P1", &pk("Q1")),
-        successor_cell("A2", &format!(r#"{}(id:"c1")"#, crate_class())),
+        LATE_LINK.to_string(),
         cell_line(&format!("{}/name", product()), &[("sku", "string", "A1")], ("string", "Apple")),
     ]
 }
