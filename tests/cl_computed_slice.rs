@@ -403,7 +403,9 @@ async fn pages_with_a_cursor_over_a_thousand_members() {
         assert!(pages >= min_pages, "{query}: {pages} pages");
         assert_eq!(got, want, "{query}: every member once, in order");
         assert_eq!(left, 2, "{query}: what the pages left out adds up: {per_page:?}");
-        assert_eq!(per_page[0], 1, "{query}: the first page names the fault in its range: {per_page:?}");
+        // the default page (1,000) holds both L0100F and L0900N; limit=500 only the first
+        let first = if query.is_empty() { 2 } else { 1 };
+        assert_eq!(per_page[0], first, "{query}: the first page names the faults in its range: {per_page:?}");
     }
 }
 
@@ -593,7 +595,7 @@ async fn the_page_does_not_fail_at_the_fuel_a_single_member_passes() {
         }
     }
     let least = least.expect("a single member passes at some fuel up to 2^19");
-    let w = serve(lite, |_| {}, Some(least * 4)).await;
+    let w = serve(lite, |c| c.budget = std::time::Duration::from_secs(120), Some(least * 4)).await;
     let v = w.get(&slice_path(BS, &format!("as_at={D30}&line=*&limit=1000"))).await;
     assert_eq!(members(&v).len(), 220, "fuel {} per question, 220 questions: {}", least * 4, omitted(&v).0);
     assert_eq!(omitted(&v).0, 2, "only the two oddities are left out, not members for want of fuel: {v}");

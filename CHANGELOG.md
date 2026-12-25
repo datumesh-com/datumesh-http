@@ -26,6 +26,11 @@ Requires the unreleased datumesh-core and datumesh-formula of the class layer.
 - **Another mesh's cell with such a version in its history is refused whole**: to leave the version out would let the one
   before it answer for its time.
 
+## Unreleased: a wrong integer, year or month in a request
+
+- **A request with an argument that is not an integer, a year or a month in its one form** (`n=1.5`) answers `bad_request`
+  with `E_CANON_INTEGER`, `E_CANON_YEAR` or `E_CANON_MONTH`; it answered `E_EVAL_UNAVAILABLE`, as if the mesh were at fault.
+
 ## Unreleased: a slice of a computed method
 
 - **`GET /slice` answers a computed method's slice** when its definition lists the ids of the open arguments (`extent`,
