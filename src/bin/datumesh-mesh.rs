@@ -380,6 +380,9 @@ fn serve() {
     if let Ok(f) = std::env::var("DATUMESH_FUEL") {
         b = b.fuel(f.parse().unwrap_or_else(|_| fail("DATUMESH_FUEL: a number")));
     }
+    b = b.kept_megabytes(
+        datumesh_http::config::kept_mb_of(std::env::var("DATUMESH_KEPT_MB").ok()).unwrap_or_else(|e| fail(e)),
+    );
     let mesh = b.build().unwrap_or_else(|e| fail(e));
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()

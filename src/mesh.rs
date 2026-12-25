@@ -61,6 +61,7 @@ pub struct MeshBuilder {
     fuel: Option<u64>,
     licence: Option<String>,
     memo_capacity: Option<usize>,
+    kept_megabytes: Option<usize>,
 }
 
 impl std::fmt::Debug for MeshBuilder {
@@ -121,6 +122,15 @@ impl MeshBuilder {
         self
     }
 
+    /// The megabytes of answers and lists the engine keeps between requests (default 256; the engine's
+    /// `kept_bytes`, 1 MB = 1,048,576 bytes). 0 keeps nothing. A larger value makes repeated requests faster and the
+    /// mesh use more memory; a smaller one the opposite. No figure changes. A value too large for a `usize` of bytes
+    /// is `usize::MAX`, no bound.
+    pub fn kept_megabytes(mut self, mb: usize) -> Self {
+        self.kept_megabytes = Some(mb);
+        self
+    }
+
     /// Checks the configuration, builds the engine (its key must be published in the store's
     /// namespace record for the host) and the mesh.
     pub fn build(self) -> Result<Mesh, BuildError> {
@@ -176,6 +186,9 @@ impl MeshBuilder {
         }
         if let Some(n) = self.memo_capacity {
             b = b.memo_capacity(n);
+        }
+        if let Some(mb) = self.kept_megabytes {
+            b = b.kept_bytes(mb.saturating_mul(1 << 20));
         }
         let engine = Arc::new(b.build().map_err(BuildError::Engine)?);
         foreign.set_engine(Arc::downgrade(&engine));
@@ -1604,6 +1617,7 @@ impl Mesh {
             fuel: None,
             licence: None,
             memo_capacity: None,
+            kept_megabytes: None,
         }
     }
 

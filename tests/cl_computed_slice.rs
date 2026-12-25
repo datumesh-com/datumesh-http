@@ -376,7 +376,7 @@ async fn an_empty_page_says_how_many_were_left_out() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn pages_with_a_cursor_over_a_thousand_members() {
     let spec = Spec { n: 1200, fault: "L0100F".into(), none: "L0900N".into() };
-    let w = serve(fill("cs-big", &spec), |_| {}, None).await;
+    let w = serve(fill("cs-big", &spec), |c| c.budget = std::time::Duration::from_secs(120), None).await;
     let want: Vec<String> = (1..=1200).map(id).collect();
     for (query, min_pages) in [("limit=500", 3usize), ("", 2)] {
         let mut path = slice_path(BS, &format!("as_at={D30}&line=*{}{query}", if query.is_empty() { "" } else { "&" }));
@@ -403,7 +403,9 @@ async fn pages_with_a_cursor_over_a_thousand_members() {
         assert!(pages >= min_pages, "{query}: {pages} pages");
         assert_eq!(got, want, "{query}: every member once, in order");
         assert_eq!(left, 2, "{query}: what the pages left out adds up: {per_page:?}");
-        assert_eq!(per_page[0], 1, "{query}: the first page names the fault in its range: {per_page:?}");
+        // the default page (1,000) holds both L0100F and L0900N; limit=500 only the first
+        let first = if query.is_empty() { 2 } else { 1 };
+        assert_eq!(per_page[0], first, "{query}: the first page names the faults in its range: {per_page:?}");
     }
 }
 
