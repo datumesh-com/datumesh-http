@@ -213,7 +213,7 @@ impl<'a> ObjectCells<'a> {
                 if let Some(c) = &self.cursor {
                     keys.extend(names.iter().filter_map(|k| Some((k.clone(), c.get(k)?.clone()))));
                     if !last {
-                        first = self.objects(&keys, 1)?.next()?;
+                        first = self.there(&keys)?;
                     }
                     objects.after(&up_to(&keys, names));
                 }
@@ -222,6 +222,22 @@ impl<'a> ObjectCells<'a> {
         };
         self.places.push((place, Args::new()));
         Ok(())
+    }
+
+    /// The first object with these keys, some open or none. With none open they name one cell of each listed method,
+    /// which no slice object can (4.4): its version as of the instant.
+    fn there(&self, keys: &Args) -> Result<Option<Args>, ErrorCode> {
+        if keys.values().any(|a| matches!(a, Arg::Slice)) {
+            return self.objects(keys, 1)?.next();
+        }
+        for (name, hash) in &self.functions {
+            let (ns, fn_name) = name.rsplit_once('/').ok_or(ErrorCode::InputUnavailable)?;
+            let cell = Cell { ns: ns.into(), fn_name: fn_name.into(), fn_hash: hash.clone(), args: keys.clone() };
+            if self.store.version_asof(&cell.id(), &self.asof).map_err(failed)?.is_some_and(|v| !v.withdrawn) {
+                return Ok(Some(keys.clone()));
+            }
+        }
+        Ok(None)
     }
 
     fn objects(&self, keys: &Args, rows: usize) -> Result<Objects<'a>, ErrorCode> {
