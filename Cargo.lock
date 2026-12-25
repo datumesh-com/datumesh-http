@@ -480,7 +480,7 @@ dependencies = [
 [[package]]
 name = "datumesh-formula"
 version = "0.8.0"
-source = "git+https://github.com/datumesh-com/datumesh-formula?rev=736adac952d32077346739dc86386f3122898880#736adac952d32077346739dc86386f3122898880"
+source = "git+https://github.com/datumesh-com/datumesh-formula?rev=ac0dd59d1b657dfe7523c412dea93e5046afbb5d#ac0dd59d1b657dfe7523c412dea93e5046afbb5d"
 dependencies = [
  "datumesh-core 0.4.1",
  "datumesh-engine",
