@@ -226,7 +226,7 @@ impl Inner {
             };
         let slices: Vec<Slice> = lists
             .iter()
-            .filter_map(|(name_of, hash)| method_slice(name_of, hash, &self.descriptor(hash).ok()?))
+            .filter_map(|(name_of, hash)| method_slice(name_of, hash, &*self.descriptor(hash).ok()?))
             .collect();
         let class_hash: Arc<str> = Arc::from(c.class_hash.as_str());
         let mut mine = 0usize;
