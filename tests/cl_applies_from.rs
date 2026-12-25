@@ -112,7 +112,7 @@ fn applies_from_beside_stored_is_refused() {
     let ph = class_hash(&lite, &p);
     let before = snapshot(&lite);
     let bad = class_line(&s, Some(&ph), json!({"moves": {"stored": day_sig(), "applies_from": "2026-01-03"}}));
-    let e = publish(&lite, "bad.jsonl", &[bad], NOW).err().expect("refused");
+    let e = publish(&lite, "bad.jsonl", &[bad], NOW).expect_err("refused");
     assert_eq!(e.line, 1, "{e}");
     assert_eq!(snapshot(&lite), before, "nothing is written: {e}");
 }

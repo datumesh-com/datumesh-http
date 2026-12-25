@@ -10,6 +10,7 @@
 //!   with the objects, the members in the order of 5.6 (the open arguments in ascending NAME order, so a key `c` and an
 //!   argument `b` come as a, b, c). An open argument that is neither is `400` naming `E_FORMULA_UNBOUNDED` and that argument;
 //!   a class without `from`: the same, and the text names `extent.from`.
+//!
 //! Not pinned (left to the implementer's reading): the reasons' codes in `omitted`; the budget.
 //! Stricter reading: an object recorded after the first page's asof is never in the walk (the publish clock of that test is
 //! after the mesh clock, so it is also absent from any fresh read; the walk's `asof` is what is pinned). `omitted` of each
@@ -332,14 +333,14 @@ async fn b6_a_further_argument_with_an_extent_is_crossed_in_name_order() {
         let got: Vec<(String, String, String)> =
             members(&v).iter().map(|x| (arg_of(x, "a"), arg_of(x, arg), arg_of(x, "c"))).collect();
         // the open arguments in ascending name order: (a, arg, c) sorted by the names' order
-        let mut names = vec!["a", arg, "c"];
+        let mut names = ["a", arg, "c"];
         names.sort();
         let tuple = |x: &Value| -> Vec<String> { names.iter().map(|n| arg_of(x, n)).collect() };
         let want: Vec<Vec<String>> = {
             let mut w = Vec::new();
             for (a, cc) in [("a1", "c1"), ("a1", "c2"), ("a2", "c1")] {
                 for u in ["u", "v"] {
-                    let mut t: Vec<(&str, String)> = vec![("a", a.into()), ("c", cc.into()), (arg, u.into())];
+                    let mut t: [(&str, String); 3] = [("a", a.into()), ("c", cc.into()), (arg, u.into())];
                     t.sort_by(|x, y| x.0.cmp(y.0));
                     w.push(t.into_iter().map(|x| x.1).collect());
                 }
