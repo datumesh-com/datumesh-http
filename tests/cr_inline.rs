@@ -359,8 +359,8 @@ fn b_plus_1000() -> Value {
 
 /// The scenario end to end. `sub` overrides `b` by a formula (`base/b + 1000`) and adds `c` = `this.b() * 2`: `this` reads
 /// `sub/b` (1010), so `c` is 2020, not 20. `sub2` overrides `b` the same way and writes its own `a` = `this.b() * 2`: 2020.
-/// The parent's `a` is still 20, and `sub` (which has no `a` of its own) still gives 20: `this` is static, a method that
-/// the subclass does not write reads the parent's `b` (16.3, no late binding).
+/// The parent's `a` is still 20, and `sub` (which has no `a` of its own) still gives 20: an inherited method that reads an
+/// overridden one is rebuilt for the subclass (the class layer, 16.3: the override reaches the parent's formulas).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn k7_this_reads_the_subclasss_own_override() {
     let lite = Lite::new("cr-k7-own-override");
@@ -380,7 +380,12 @@ async fn k7_this_reads_the_subclasss_own_override() {
     let a = ask(&m, &path(&format!("{}(A).a()", shop("base")), None)).await;
     assert_eq!((a.outcome(), a.value()), ("ok", Some("20")), "{}", a.text);
     let inherited = ask(&m, &path(&format!("{s}(A).a()"), None)).await;
-    assert_eq!((inherited.outcome(), inherited.value()), ("ok", Some("20")), "static this: {}", inherited.text);
+    assert_eq!(
+        (inherited.outcome(), inherited.value()),
+        ("ok", Some("2020")),
+        "an override reaches the parent's formula (the class layer): {}",
+        inherited.text
+    );
 }
 
 /// Three levels: `base` stores `b`, `sub` overrides it by a formula, `sub3` (parent `sub`) adds `c` = `this.b() * 2`. `b` is
