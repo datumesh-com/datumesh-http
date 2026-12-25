@@ -34,7 +34,7 @@ jobs:
         with:
           submodules: true
       - run: rustup toolchain install ${{ matrix.toolchain }} --profile minimal && rustup default ${{ matrix.toolchain }}
-      - run: cargo test --locked
+      - run: cargo test --locked --no-fail-fast
       # The runner's disk holds both builds and the test database: the debug build goes before the release
       # build, or PostgreSQL runs out of room for its WAL (CI of 22 Dec 2026). target-out stays.
       - run: rm -rf target/debug && df -h .
