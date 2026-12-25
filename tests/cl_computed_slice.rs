@@ -379,7 +379,7 @@ async fn pages_with_a_cursor_over_a_thousand_members() {
     let w = serve(fill("cs-big", &spec), |_| {}, None).await;
     let want: Vec<String> = (1..=1200).map(id).collect();
     for (query, min_pages) in [("limit=500", 3usize), ("", 2)] {
-        let mut path = slice_path(BS, &format!("as_at={D30}&line=*&{query}"));
+        let mut path = slice_path(BS, &format!("as_at={D30}&line=*{}{query}", if query.is_empty() { "" } else { "&" }));
         let (mut got, mut left, mut pages) = (Vec::new(), 0u64, 0usize);
         let mut per_page = Vec::new();
         loop {
