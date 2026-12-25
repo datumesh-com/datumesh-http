@@ -63,7 +63,7 @@ fn id(i: usize) -> String {
 
 /// The half of `i` as the number's text.
 fn half(i: usize) -> String {
-    if i % 2 == 0 {
+    if i.is_multiple_of(2) {
         (i / 2).to_string()
     } else {
         format!("{}.5", i / 2)
@@ -209,7 +209,7 @@ fn fill(label: &str, spec: &Spec) -> Lite {
     for i in 1..=spec.n {
         lines.push(ledger_cell(&id(i), D30, &i.to_string(), T1));
         lines.push(div_cell(&id(i), "2"));
-        if i % 2 == 0 {
+        if i.is_multiple_of(2) {
             lines.push(ledger_cell(&id(i), D29, &(10 * i).to_string(), T1));
         }
     }
@@ -349,7 +349,7 @@ async fn a_member_that_faults_and_one_not_covered_are_left_out_and_counted() {
     let (count, reasons) = omitted(&v);
     assert_eq!(count, 2, "the page says how many ids gave no member: {v}");
     assert_eq!(reasons["E_FORMULA_DIV_ZERO"], 1, "and why: {v}");
-    assert_eq!(reasons["E_FORMULA_ABSENT"], 1, "{v}");
+    assert_eq!(reasons["not_covered"], 1, "a read of a cell with no value is not_covered (SPEC 15.11): {v}");
     for line in ["LFAULT", "LNONE"] {
         let (_, c) = w.get_any(&format!("/cell/{BS}?as_at={D30}&line={line}")).await;
         assert_ne!(c["outcome"], "ok", "{line}: {c}");

@@ -320,7 +320,7 @@ async fn describe_names_where_a_rebuilt_method_came_from() {
     let bh = base_world(&lite, json!({}));
     let (base, s) = (shop("base"), shop("sub"));
     let line = class_over(&s, Some(&bh), vec![("b", b_plus_1000()), ("a", formula("super.a() + 1"))], json!({}));
-    publish(&lite, "sub.jsonl", &[line.clone()], NOW).unwrap();
+    publish(&lite, "sub.jsonl", std::slice::from_ref(&line), NOW).unwrap();
     let hash1 = class_hash(&lite, &s);
     let snap = snapshot(&lite);
     let again = publish(&lite, "sub.jsonl", &[line], NOW).unwrap_or_else(|e| panic!("{e}"));
