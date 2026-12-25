@@ -22,6 +22,10 @@ Requires the unreleased datumesh-core and datumesh-formula of the class layer.
   none, once the file is written) is answered with a warning that names both functions: `Published::warnings`, and `warning: ...` on
   the standard error of `publish-stored`. Never a refusal. `publish::list_warnings` gives it for a class bound another way.
 - **The describe index** takes a class's objects from the methods its `extent.from` names.
+- **`POST /x/calc` ranges over a class's objects** (`sum(<class>/m(k: *))`), as a definition does, where it answered
+  `E_FORMULA_UNBOUNDED`.
+- **`/x/calc` and the tests of a definition read a method whose `super` is pinned to its parent's function**, where the evaluation
+  answered `E_FORMULA_UNSUPPORTED`. An input that a test gives for the parent's cell answers for it.
 - **A class line's override may say the day it applies from**, `"applies_from"` beside its formula (SPEC 16.3): before that day of the
   books the parent's method answers. It is written into the body; the answers and the descriptor have no new member.
 - **A class, function or formula line with a member it does not have is refused** (`publish::check_definition_line`), with the line, the
