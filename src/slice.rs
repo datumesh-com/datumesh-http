@@ -368,7 +368,7 @@ impl Inner {
         match self.slice_answer(&target, &q, now, &mut next) {
             Ok(reply) => SliceReply { reply, next, headers: Vec::new() },
             // A computed method's members are each evaluated.
-            Err((slice, a)) => self.computed_slice(&target, slice, &q, &a, now),
+            Err(at) => self.computed_slice(&target, at.0, &q, &at.1, now),
         }
     }
 
@@ -380,7 +380,7 @@ impl Inner {
         q: &SliceQuery,
         now: &str,
         next: &mut Option<String>,
-    ) -> Result<Reply, (Slice, String)> {
+    ) -> Result<Reply, Box<(Slice, String)>> {
         if self.foreign.is_foreign(&target.fn_name()) {
             return Ok(envelope::error_reply(ErrorCode::InputUnavailable));
         }
@@ -399,7 +399,7 @@ impl Inner {
             }
         };
         if target.bound.descriptor.lang != "stored" {
-            return Err((slice, a));
+            return Err(Box::new((slice, a)));
         }
         let ty = target.bound.descriptor.signature.returns.ty;
         let open = open_args(target);

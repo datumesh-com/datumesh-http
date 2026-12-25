@@ -27,12 +27,11 @@ use common::pub031::{class_line, function_line, refused_whole, run, snapshot, wr
 use common::readpath::build_served;
 use common::world::class_json;
 use common::*;
-use datumesh_core::json::Value;
 use datumesh_core::{Cell, ReceiptBuilder};
 use datumesh_http::bundle;
 use datumesh_store::Store;
 use publish4::{public, stored_fn};
-use serde_json::json;
+use serde_json::{json, Value};
 
 const NS: &str = "mesh-test.datumesh.com/vt";
 const LEVEL: &str = "mesh-test.datumesh.com/vt/level";
@@ -108,14 +107,14 @@ fn world(label: &str) -> Lite {
             ),
         ],
     );
-    run(&lite, &c, NOW).unwrap_or_else(|e| panic!("classes: {e}"));
+    run(&lite, &c, T1).unwrap_or_else(|e| panic!("classes: {e}"));
     lite
 }
 
 /// The refusal of a file of one cell line: at line 1, nothing written, the message with the code and what the rule names.
 fn refused(label: &str, line: String, code: &str, names: &[&str]) {
     let lite = world(label);
-    let e = refused_whole(&lite, "bad.jsonl", &[line.clone()], 1, T1);
+    let e = refused_whole(&lite, "bad.jsonl", std::slice::from_ref(&line), 1, T1);
     for n in std::iter::once(code).chain(names.iter().copied()) {
         assert!(e.detail.contains(n), "the message names {n}: {} (line: {line})", e.detail);
     }
@@ -123,7 +122,7 @@ fn refused(label: &str, line: String, code: &str, names: &[&str]) {
 
 fn accepted(label: &str, line: String) {
     let lite = world(label);
-    let f = write(&lite, "ok.jsonl", &[line.clone()]);
+    let f = write(&lite, "ok.jsonl", std::slice::from_ref(&line));
     run(&lite, &f, T1).unwrap_or_else(|e| panic!("{line}: {e}"));
 }
 
@@ -291,7 +290,7 @@ async fn a_wrong_value_already_in_the_store_is_not_served_inside_a_computed_figu
             .asof(T1)
             .tx(T1)
             .issued(T1)
-            .publisher(HOST)
+            .publisher(NS)
             .signer_host(HOST)
             .licence("CC0-1.0")
             .summary("Synthetic test data.")

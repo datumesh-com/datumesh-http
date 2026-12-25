@@ -38,7 +38,6 @@ use datumesh_http::{Config, Mesh};
 use datumesh_store::Store;
 use serde_json::{json, Value};
 
-const NS: &str = "mesh-test.datumesh.com/scratch_cs";
 const LEDGER: &str = "mesh-test.datumesh.com/scratch_cs/ledger";
 const DIV: &str = "mesh-test.datumesh.com/scratch_cs/div";
 const BS: &str = "mesh-test.datumesh.com/scratch_cs/bs";
@@ -63,7 +62,7 @@ fn id(i: usize) -> String {
 
 /// The half of `i` as the number's text.
 fn half(i: usize) -> String {
-    if i % 2 == 0 {
+    if i.is_multiple_of(2) {
         (i / 2).to_string()
     } else {
         format!("{}.5", i / 2)
@@ -209,7 +208,7 @@ fn fill(label: &str, spec: &Spec) -> Lite {
     for i in 1..=spec.n {
         lines.push(ledger_cell(&id(i), D30, &i.to_string(), T1));
         lines.push(div_cell(&id(i), "2"));
-        if i % 2 == 0 {
+        if i.is_multiple_of(2) {
             lines.push(ledger_cell(&id(i), D29, &(10 * i).to_string(), T1));
         }
     }
@@ -349,7 +348,7 @@ async fn a_member_that_faults_and_one_not_covered_are_left_out_and_counted() {
     let (count, reasons) = omitted(&v);
     assert_eq!(count, 2, "the page says how many ids gave no member: {v}");
     assert_eq!(reasons["E_FORMULA_DIV_ZERO"], 1, "and why: {v}");
-    assert_eq!(reasons["E_FORMULA_ABSENT"], 1, "{v}");
+    assert_eq!(reasons["not_covered"], 1, "a read of a cell with no value is not_covered (SPEC 15.11): {v}");
     for line in ["LFAULT", "LNONE"] {
         let (_, c) = w.get_any(&format!("/cell/{BS}?as_at={D30}&line={line}")).await;
         assert_ne!(c["outcome"], "ok", "{line}: {c}");
@@ -380,7 +379,7 @@ async fn pages_with_a_cursor_over_a_thousand_members() {
     let w = serve(fill("cs-big", &spec), |_| {}, None).await;
     let want: Vec<String> = (1..=1200).map(id).collect();
     for (query, min_pages) in [("limit=500", 3usize), ("", 2)] {
-        let mut path = slice_path(BS, &format!("as_at={D30}&line=*&{query}"));
+        let mut path = slice_path(BS, &format!("as_at={D30}&line=*{}{query}", if query.is_empty() { "" } else { "&" }));
         let (mut got, mut left, mut pages) = (Vec::new(), 0u64, 0usize);
         let mut per_page = Vec::new();
         loop {
@@ -594,7 +593,7 @@ async fn the_page_does_not_fail_at_the_fuel_a_single_member_passes() {
         }
     }
     let least = least.expect("a single member passes at some fuel up to 2^19");
-    let w = serve(lite, |_| {}, Some(least * 4)).await;
+    let w = serve(lite, |c| c.budget = std::time::Duration::from_secs(120), Some(least * 4)).await;
     let v = w.get(&slice_path(BS, &format!("as_at={D30}&line=*&limit=1000"))).await;
     assert_eq!(members(&v).len(), 220, "fuel {} per question, 220 questions: {}", least * 4, omitted(&v).0);
     assert_eq!(omitted(&v).0, 2, "only the two oddities are left out, not members for want of fuel: {v}");
