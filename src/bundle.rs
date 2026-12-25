@@ -712,8 +712,8 @@ fn import_with<S: Store + ?Sized>(
         let spec = crate::testrun::parse_test(t).map_err(|e| BundleError::Format(format!("test: {e}")))?;
         test_specs.push((i + 1, spec));
     }
-    let test_rows =
-        crate::publish::check_tests(store, &overlay, &test_specs, &formulas, &[], host, &now, true).map_err(|e| {
+    let test_rows = crate::publish::check_tests(store, &overlay, &test_specs, &formulas, &[], host, &now, true)
+        .map_err(|e| {
             let code = match e.kind {
                 crate::publish::PublishErrorKind::TestsFailing(_) => "E_TESTS_FAILING",
                 crate::publish::PublishErrorKind::TestsMissing(_) => "E_TESTS_MISSING",
