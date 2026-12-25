@@ -14,10 +14,10 @@
 //!                                DATUMESH_HOST in the store: <name>, a function under that
 //!                                host, may be computed over inputs under the restricted
 //!                                <licence> (SPEC 8.5); --valid-from defaults to now; idempotent;
-//!                                --valid-to alone closes the one open entry, with the --valid-from
-//!                                of an entry that one; prints what it did and every entry;
-//!                                with --valid-to on an open entry, closes it (entries are never
-//!                                removed); a --valid-from or --valid-to earlier than now is refused
+//!                                --valid-to alone ends the one entry that lasts beyond it, with the
+//!                                --valid-from of an entry that one; an end is moved earlier, never
+//!                                later, and entries are never removed; prints what it did and every
+//!                                entry; a --valid-from or --valid-to earlier than now is refused
 //!                                (rule A, exit 1)
 //! datumesh-mesh validate <host> | --all
 //!                                domain validation (`datumesh_http::domain`): fetch
@@ -337,8 +337,9 @@ fn declare(args: &[String]) {
         })
         .collect();
     let to = done.entry.valid_to.as_ref().map(|t| format!(",\"valid_to\":\"{t}\"")).unwrap_or_default();
+    let old = done.old_end.as_ref().map(|t| format!(",\"old_valid_to\":\"{t}\"")).unwrap_or_default();
     println!(
-        "{{\"declaration\":\"{what}\",\"entries\":[{}],\"fn\":\"{name}\",\"licence\":\"{licence}\",\"valid_from\":\"{}\"{to}}}",
+        "{{\"declaration\":\"{what}\",\"entries\":[{}],\"fn\":\"{name}\",\"licence\":\"{licence}\"{old},\"valid_from\":\"{}\"{to}}}",
         entries.join(","),
         done.entry.valid_from
     );

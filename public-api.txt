@@ -643,10 +643,6 @@ pub datumesh_http::keydoc::DeclareError::EndBeforeNow
 pub datumesh_http::keydoc::DeclareError::EndBeforeNow::end: alloc::string::String
 pub datumesh_http::keydoc::DeclareError::EndBeforeNow::fn_name: alloc::string::String
 pub datumesh_http::keydoc::DeclareError::EndBeforeNow::now: alloc::string::String
-pub datumesh_http::keydoc::DeclareError::EndsAlready
-pub datumesh_http::keydoc::DeclareError::EndsAlready::end: alloc::string::String
-pub datumesh_http::keydoc::DeclareError::EndsAlready::fn_name: alloc::string::String
-pub datumesh_http::keydoc::DeclareError::EndsAlready::licence: alloc::string::String
 pub datumesh_http::keydoc::DeclareError::Key(datumesh_core::error::Error)
 pub datumesh_http::keydoc::DeclareError::Reserved(alloc::string::String)
 pub datumesh_http::keydoc::DeclareError::SeveralOpen
@@ -679,6 +675,7 @@ impl core::marker::StructuralPartialEq for datumesh_http::keydoc::Declared
 #[non_exhaustive] pub struct datumesh_http::keydoc::DeclaredEntry
 pub datumesh_http::keydoc::DeclaredEntry::entries: alloc::vec::Vec<datumesh_core::licence::Declaration>
 pub datumesh_http::keydoc::DeclaredEntry::entry: datumesh_core::licence::Declaration
+pub datumesh_http::keydoc::DeclaredEntry::old_end: core::option::Option<alloc::string::String>
 pub datumesh_http::keydoc::DeclaredEntry::what: datumesh_http::keydoc::Declared
 impl core::clone::Clone for datumesh_http::keydoc::DeclaredEntry
 pub fn datumesh_http::keydoc::DeclaredEntry::clone(&self) -> Self

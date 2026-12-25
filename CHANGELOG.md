@@ -4,12 +4,13 @@
 
 - **Fixed: `datumesh-mesh declare --valid-to` did not close a declaration that had begun.** Alone, it added a second entry from now
   until that instant and left the old one open for good, so new figures went on being permitted; with the entry's own `--valid-from`
-  it was refused as a start before now. Now `--valid-to` alone closes the one entry of the function and licence that has no end;
+  it was refused as a start before now. Now `--valid-to` alone closes the one entry of the function and licence that lasts beyond it;
   several are refused, naming their starts; with none, an entry from now is added, as before. `--valid-from` may be the start of an
-  entry there is. A publisher who closed one with 0.7.1 or earlier should look at its key document and close it again.
+  entry there is. An end already set may be moved earlier (it was refused, so such a permission could not be withdrawn sooner),
+  never later. A publisher who closed one with 0.7.1 or earlier should look at its key document and close it again.
 - **`declare` says what it did and what is open**: `declaration` (`added`, `closed`, `unchanged`), the entry's `valid_from`, and
   `entries`, all of the function's with `open_now`. New: `keydoc::declare_entry`, `DeclaredEntry`,
-  `DeclareError::{SeveralOpen, EndsAlready}`; an end earlier than the one an open entry has already is refused.
+  `DeclareError::SeveralOpen`. `keydoc::with_declaration` moves an end earlier too.
 
 ## Unreleased: a long process
 
