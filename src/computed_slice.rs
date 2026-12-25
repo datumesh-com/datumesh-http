@@ -10,13 +10,17 @@
 //! `x-datumesh-omitted` (the count) and `x-datumesh-omitted-reasons`, Arrow as the schema metadata `omitted` and
 //! `omitted_reasons`.
 //!
-//! **The time budget** ([`crate::Config::budget`]) cuts a page short, never fails it: the members done, and a `next`. A
+//! **What a page costs at most.** Each id has the fuel of a request of its own (the engine's), so one id's work is never
+//! charged to another; the page's own bound is time. After the budget ([`crate::Config::budget`]) the page takes no further
+//! member; it only looks whether one follows, for at most [`LOOK_AHEAD`] ids and [`GRACE`], and an id begun is finished: the
+//! budget, the grace and one question. The page then ends with the members done and a `next`; the ids not reached are the
+//! next page's, never `omitted`, which is for an id that fails as a request of its own. A
 //! CSV or Arrow answer with more members after it says so: the `Link` to the next page when a `limit` was named or the
 //! budget cut it, and always `x-datumesh-truncated: true` (Arrow: the metadata `truncated`).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use datumesh_core::json::{self, Value};
 use datumesh_core::{Answer, Arg, Args, ErrorCode, Omitted, Receipt, Scalar, Slice, SlicePage};
@@ -31,6 +35,8 @@ use crate::slice::{self, Form, Row, SliceQuery, SliceReply};
 const MAX_CELLS: u64 = 1_048_576;
 /// The ids tried after the budget has passed, to find whether a member follows, before the page ends where it is.
 const LOOK_AHEAD: usize = 256;
+/// The time those ids may take together, after the budget.
+const GRACE: Duration = Duration::from_secs(1);
 
 /// The ids that gave no member, by reason: core's [`Omitted`] once there is one.
 type Reasons = BTreeMap<String, u64>;
@@ -209,9 +215,11 @@ impl Inner {
         };
         let mut last = from;
         for i in from..cells.total {
-            let late = started.elapsed() >= self.config.budget;
+            let spent = started.elapsed();
+            let late = spent >= self.config.budget;
             if late {
-                if late_tries == LOOK_AHEAD {
+                // At least one id is tried, so that a walk of the pages goes on.
+                if i > from && (late_tries == LOOK_AHEAD || spent >= self.config.budget.saturating_add(GRACE)) {
                     // No member found after the budget: the page ends at the last id tried.
                     w.next = Some(key(i - 1));
                     w.cut = true;
