@@ -55,12 +55,15 @@ fn sig(args: &[(&str, String)], returns: &str) -> String {
     format!(r#"{{"args":{{{}}},"order":[{}],"returns":{returns}}}"#, a.join(","), o.join(","))
 }
 
+/// A method: its name, its arguments with their declarations, what it returns.
+type Method = (&'static str, Vec<(&'static str, String)>, String);
+
 /// A class of the world: its short name, its keys (`(key, class descriptor member, function argument)`) and its methods
 /// (`(method, extra arguments after the keys, returns)`). A method takes the class's keys first, in order.
 struct Class {
     short: &'static str,
     keys: Vec<(&'static str, String, String)>,
-    methods: Vec<(&'static str, Vec<(&'static str, String)>, String)>,
+    methods: Vec<Method>,
 }
 
 impl Class {
