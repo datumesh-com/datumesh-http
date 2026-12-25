@@ -5,7 +5,6 @@
 //!    the descriptor itself is `E_SCHEMA`. The two known forms, and `applies_from` on a real override, are accepted as before.
 //! 2. `applies_from`, each refused with a text that says why: a class without a parent ("has no parent"); a method the parent does
 //!    not have ("has no method"); beside `stored`; a number for a string; "2026-13-01"; "2026-01" for a date.
-//! If an existing test relied on the silence, it is not known to me: I did not search them.
 
 mod common;
 #[path = "common/crworld.rs"]
@@ -13,7 +12,6 @@ mod crworld;
 
 use common::lite::*;
 use common::pub031::snapshot;
-use common::readpath::*;
 use crworld::*;
 use serde_json::{json, Value};
 
