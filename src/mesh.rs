@@ -1732,8 +1732,10 @@ impl Mesh {
     }
 
     /// `POST /whatif` (5.9): the scenario answer to the request's body (see [`crate::scenario`]).
-    pub(crate) fn whatif(&self, body: &[u8], principal: Option<&Principal>) -> Reply {
-        self.inner.whatif(body, principal)
+    /// With how many lists the figure of one `cell` read that the overrides do not reach.
+    pub(crate) fn whatif(&self, body: &[u8], principal: Option<&Principal>) -> (Reply, usize) {
+        let mut not_reached = 0;
+        (self.inner.whatif(body, principal, &mut not_reached), not_reached)
     }
 
     /// `POST /x/calc` (Build 2 Part 3, `calc`): see [`crate::calc`].

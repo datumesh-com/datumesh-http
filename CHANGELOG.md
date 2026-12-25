@@ -23,6 +23,10 @@
 - **`POST /whatif` takes `cells`** (provisional, SPEC 5.9), a list of at most 64 cells in place of `cell`, and answers each under the
   same overrides and as of one instant: a list of `{envelope, request, status}` in the order asked. What they share is evaluated
   once. Each has its own error, its own fuel and its own cost in the rate limit. A body with `cell` is answered as before.
+- **`POST /whatif` says which lists its overrides do not reach** (provisional). A slice override changes the one slice it names: a figure that
+  reads another list, to which an added or changed cell belongs too, came out without it and without a word. With `cells` the item now
+  has `not_reached`, `[{list, not_added, not_removed}]`, beside its envelope; with `cell` the response has the header
+  `datumesh-not-reached` with their number. No value and no envelope changes. Absent when there is nothing to say.
 
 ## Unreleased: a declaration can be closed
 

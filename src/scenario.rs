@@ -10,9 +10,13 @@
 //! `cells`, a list of cells, in place of `cell` (provisional) asks the scenario of each under the same overrides and as of
 //! one instant: 200 with a list, one `{"envelope", "request", "status"}` for each in the order asked, as a batch's items
 //! (5.7) with the request as it was given. One's error is its own; an error of the body or of an override refuses them all.
+//!
+//! A figure may read lists that the overrides do not reach, though a cell they change belongs there: a slice override changes
+//! the one slice it names. Said beside the envelope, whose members 5.9 fixes (provisional): with `cells` as the item's
+//! `not_reached`, `[{"list", "not_added", "not_removed"}]`; with `cell` as the number of those lists, in a header.
 use datumesh_core::json::{self, Value};
 use datumesh_core::{Answer, Cell, CellRef, CycleFix, ErrorCode, Fault, Scalar, Scenario, Type};
-use datumesh_engine::{EngineError, Overrides, ScenarioAnswer, ScenarioOverride, Solve};
+use datumesh_engine::{EngineError, NotReached, Overrides, ScenarioAnswer, ScenarioOverride, Solve};
 
 use crate::apikeys::Principal;
 use crate::call::{self, Target};
@@ -71,6 +75,16 @@ fn exactly(v: &Value, want: &[&str]) -> Result<(), ErrorCode> {
 /// A cell's JSON as a canonical override names it.
 fn cell_value(c: &Cell) -> Value {
     c.to_value()
+}
+
+/// A list that the overrides do not reach, as an item of `cells` names it.
+fn not_reached_value(n: &NotReached) -> Value {
+    let cells = |cells: &[Cell]| Value::Array(cells.iter().map(cell_value).collect());
+    Value::Object(vec![
+        ("list".into(), n.list.to_value()),
+        ("not_added".into(), cells(&n.not_added)),
+        ("not_removed".into(), cells(&n.not_removed)),
+    ])
 }
 
 /// An override of a scenario as the answer's `overrides` array lists it (5.9).
@@ -151,7 +165,8 @@ impl Inner {
     }
 
     /// `POST /whatif`: the scenario of the body's cell, or of each of its cells, under its overrides (5.9).
-    pub(crate) fn whatif(&self, body: &[u8], principal: Option<&Principal>) -> Reply {
+    /// `not_reached`: how many lists the figure of `cell` read that the overrides do not reach.
+    pub(crate) fn whatif(&self, body: &[u8], principal: Option<&Principal>, not_reached: &mut usize) -> Reply {
         let v = match json::parse(body) {
             Ok(v) => v,
             Err(e) => return bad(e.code()),
@@ -237,7 +252,10 @@ impl Inner {
             }
         };
         match self.engine.whatif(&target.reference, asof.as_deref(), &ov, solve.as_ref()) {
-            Ok(a) => self.scenario_reply(a),
+            Ok(a) => {
+                *not_reached = a.not_reached.len();
+                self.scenario_reply(a)
+            }
             Err(e) => self.whatif_error(e),
         }
     }
@@ -298,9 +316,11 @@ impl Inner {
         Ok(ov)
     }
 
-    /// The scenario of each of `texts` under `ov` as of `at`: a list of `{"envelope", "request", "status"}` in order.
+    /// The scenario of each of `texts` under `ov` as of `at`: a list of `{"envelope", "request", "status"}` in order, each with
+    /// `not_reached` when there is any.
     fn whatif_many(&self, texts: &[&str], at: &str, ov: &Overrides, principal: Option<&Principal>) -> Reply {
         let mut replies: Vec<Option<Reply>> = Vec::with_capacity(texts.len());
+        let mut not_reached: Vec<Vec<NotReached>> = vec![Vec::new(); texts.len()];
         let (mut asked, mut places) = (Vec::new(), Vec::new());
         for (i, text) in texts.iter().enumerate() {
             replies.push(match self.whatif_cell(text, at, principal, false) {
@@ -320,18 +340,25 @@ impl Inner {
         };
         for (i, answer) in places.into_iter().zip(answers) {
             replies[i] = Some(match answer {
-                Ok(a) => self.scenario_reply(a),
+                Ok(mut a) => {
+                    not_reached[i] = std::mem::take(&mut a.not_reached);
+                    self.scenario_reply(a)
+                }
                 Err(e) => self.whatif_error(e),
             });
         }
         let mut out = b"[".to_vec();
-        for (text, reply) in texts.iter().zip(&replies) {
+        for ((text, reply), lists) in texts.iter().zip(&replies).zip(&not_reached) {
             let Some(reply) = reply else { return envelope::error_reply(ErrorCode::EvalUnavailable) };
             if out.len() > 1 {
                 out.push(b',');
             }
             out.extend_from_slice(b"{\"envelope\":");
             out.extend_from_slice(&reply.body);
+            if !lists.is_empty() {
+                out.extend_from_slice(b",\"not_reached\":");
+                out.extend_from_slice(&Value::Array(lists.iter().map(not_reached_value).collect()).to_jcs());
+            }
             out.extend_from_slice(b",\"request\":");
             out.extend_from_slice(&Value::String(text.to_string()).to_jcs());
             out.extend_from_slice(format!(",\"status\":{}}}", reply.status).as_bytes());
