@@ -22,6 +22,7 @@ Requires the unreleased datumesh-core and datumesh-formula of the class layer.
   counted for the page (CSV: the headers `x-datumesh-omitted`, `x-datumesh-omitted-reasons`; Arrow: the metadata `omitted`,
   `omitted_reasons`). The time budget cuts a page short with a `next`; a CSV or Arrow answer with more after it says
   `x-datumesh-truncated`. An argument with no ids is 400, `E_FORMULA_UNBOUNDED`, with what to do. The names are provisional.
+- The page is written with core's type (`SlicePage::with_omitted`, unreleased datumesh-core), and this library's client reads it.
 - **Clients released so far** refuse a page with a member they do not know (5.5), so a page with `omitted` is `E_ENVELOPE`
   to them, never a list silently short; a page that left nothing out reads as before. Recorded slices are unchanged.
 
