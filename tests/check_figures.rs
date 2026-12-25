@@ -39,6 +39,8 @@ async fn mesh() -> Node {
     let a = Node::start(H, |_| {}).await;
     a.stored(&price(), PRICE_SIG);
     a.formula(&double(), &format!("{H}/price(item: item) * 2"), PRICE_SIG);
+    a.formula(&format!("{H}/plus1"), &format!("{H}/double(item: item) + 1"), PRICE_SIG);
+    a.formula(&format!("{H}/plus2"), &format!("{H}/plus1(item: item) + 1"), PRICE_SIG);
     for (i, item) in ["bolt", "nut", "screw"].iter().enumerate() {
         a.put_value(&price(), &args(&[("item", s(item))]), n("100"), &plus(T1, i as i64 * 1_000_000));
     }
@@ -162,13 +164,30 @@ async fn c2_a_spoiled_figure_is_named_and_c4_nothing_is_written() {
         let horizon = a.store.seq_horizon().unwrap();
         a.store.put_computed_checked(&cell.id(), price_receipt.tx(), &h, &lineage, (horizon, &now())).unwrap();
     });
+    // Two figures above it are made from the spoiled one.
+    for f in ["plus1", "plus2"] {
+        let r = a.get(&format!("/cell/{H}/{f}?item=extra")).await;
+        assert_eq!(r.outcome(), "ok", "{}", r.text());
+    }
     let before = tables(&a);
     let (code, v, text) = run(&a, &["--all"]);
     assert_eq!(code, 1, "{text}");
     let diffs = differences(&v);
-    assert_eq!(diffs.len(), 1, "{text}");
-    assert_eq!(diffs[0].get("held").and_then(Value::as_str), Some("999"), "{text}");
-    assert_eq!(diffs[0].get("anew").and_then(Value::as_str), Some("200"), "{text}");
+    assert_eq!(diffs.len(), 3, "the spoiled figure and the two above it: {text}");
+    let by = |name: &str| {
+        diffs
+            .iter()
+            .find(|d| d.get("cell").and_then(Value::as_str).is_some_and(|c| c.contains(name)))
+            .unwrap_or_else(|| panic!("{name} is named: {text}"))
+    };
+    let spoiled = by("double");
+    assert_eq!(spoiled.get("held").and_then(Value::as_str), Some("999"), "{text}");
+    assert_eq!(spoiled.get("anew").and_then(Value::as_str), Some("200"), "{text}");
+    // The figure two above names `lowest`: the spoiled one.
+    let lowest = by("plus2").get("lowest").unwrap_or_else(|| panic!("plus2 names `lowest`: {text}"));
+    assert!(lowest.get("cell").and_then(Value::as_str).is_some_and(|c| c.contains("double")), "{text}");
+    assert_eq!(lowest.get("held").and_then(Value::as_str), Some("999"), "{text}");
+    assert_eq!(lowest.get("anew").and_then(Value::as_str), Some("200"), "{text}");
     assert_eq!(tables(&a), before, "nothing written, also after a difference");
 }
 
