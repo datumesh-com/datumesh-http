@@ -6,6 +6,18 @@
   same overrides and as of one instant: a list of `{envelope, request, status}` in the order asked. What they share is evaluated
   once. Each has its own error, its own fuel and its own cost in the rate limit. A body with `cell` is answered as before.
 
+## Unreleased: a declaration can be closed
+
+- **Fixed: `datumesh-mesh declare --valid-to` did not close a declaration that had begun.** Alone, it added a second entry from now
+  until that instant and left the old one open for good, so new figures went on being permitted; with the entry's own `--valid-from`
+  it was refused as a start before now. Now `--valid-to` alone closes the one entry of the function and licence that lasts beyond it;
+  several are refused, naming their starts; with none, an entry from now is added, as before. `--valid-from` may be the start of an
+  entry there is. An end already set may be moved earlier (it was refused, so such a permission could not be withdrawn sooner),
+  never later. A publisher who closed one with 0.7.1 or earlier should look at its key document and close it again.
+- **`declare` says what it did and what is open**: `declaration` (`added`, `closed`, `unchanged`), the entry's `valid_from`, and
+  `entries`, all of the function's with `open_now`. New: `keydoc::declare_entry`, `DeclaredEntry`,
+  `DeclareError::SeveralOpen`. `keydoc::with_declaration` moves an end earlier too.
+
 ## Unreleased: a long process
 
 - **The mesh's own caches have a limit in bytes** (`DATUMESH_KEPT_MB`, `MeshBuilder::kept_megabytes`). They were limited by

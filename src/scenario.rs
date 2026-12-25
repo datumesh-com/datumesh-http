@@ -253,56 +253,30 @@ impl Inner {
                     if item.get("add").is_some() || item.get("remove").is_some() {
                         return Err(bad(ErrorCode::SliceMember));
                     }
-                    if let Err(c) = exactly(item, &["slice", "members"]) {
-                        return Err(bad(c));
-                    }
-                    let slice = match self.cell_ref_of(item.get("slice").unwrap_or(&Value::Null), at, principal, true) {
-                        Ok(c) => c,
-                        Err(r) => return Err(r),
-                    };
+                    exactly(item, &["slice", "members"]).map_err(bad)?;
+                    let slice = self.cell_ref_of(item.get("slice").unwrap_or(&Value::Null), at, principal, true)?;
                     let Some(Value::Array(given)) = item.get("members") else { return Err(bad(ErrorCode::Schema)) };
                     let mut members = Vec::new();
                     for m in given {
-                        if let Err(c) = exactly(m, &["cell", "value"]) {
-                            return Err(bad(c));
-                        }
-                        let cell = match self.cell_ref_of(m.get("cell").unwrap_or(&Value::Null), at, principal, false) {
-                            Ok(c) => c,
-                            Err(r) => return Err(r),
-                        };
-                        let value = match typed(m.get("value").unwrap_or(&Value::Null)) {
-                            Ok(s) => s,
-                            Err(c) => return Err(bad(c)),
-                        };
+                        exactly(m, &["cell", "value"]).map_err(bad)?;
+                        let cell = self.cell_ref_of(m.get("cell").unwrap_or(&Value::Null), at, principal, false)?;
+                        let value = typed(m.get("value").unwrap_or(&Value::Null)).map_err(bad)?;
                         members.push((cell, value));
                     }
                     ov = ov.slice_members(slice, members);
                     continue;
                 }
-                if let Err(c) = exactly(item, &["slice", "add", "remove"]) {
-                    return Err(bad(c));
-                }
-                let slice = match self.cell_ref_of(item.get("slice").unwrap_or(&Value::Null), at, principal, true) {
-                    Ok(c) => c,
-                    Err(r) => return Err(r),
-                };
+                exactly(item, &["slice", "add", "remove"]).map_err(bad)?;
+                let slice = self.cell_ref_of(item.get("slice").unwrap_or(&Value::Null), at, principal, true)?;
                 let add_items = match item.get("add") {
                     Some(Value::Array(a)) => a,
                     _ => return Err(bad(ErrorCode::Schema)),
                 };
                 let mut add = Vec::new();
                 for a in add_items {
-                    if let Err(c) = exactly(a, &["cell", "value"]) {
-                        return Err(bad(c));
-                    }
-                    let cell = match self.cell_ref_of(a.get("cell").unwrap_or(&Value::Null), at, principal, false) {
-                        Ok(c) => c,
-                        Err(r) => return Err(r),
-                    };
-                    let value = match typed(a.get("value").unwrap_or(&Value::Null)) {
-                        Ok(s) => s,
-                        Err(c) => return Err(bad(c)),
-                    };
+                    exactly(a, &["cell", "value"]).map_err(bad)?;
+                    let cell = self.cell_ref_of(a.get("cell").unwrap_or(&Value::Null), at, principal, false)?;
+                    let value = typed(a.get("value").unwrap_or(&Value::Null)).map_err(bad)?;
                     add.push((cell, value));
                 }
                 let remove_items = match item.get("remove") {
@@ -311,24 +285,13 @@ impl Inner {
                 };
                 let mut remove: Vec<CellRef> = Vec::new();
                 for r in remove_items {
-                    match self.cell_ref_of(r, at, principal, false) {
-                        Ok(c) => remove.push(c),
-                        Err(reply) => return Err(reply),
-                    }
+                    remove.push(self.cell_ref_of(r, at, principal, false)?);
                 }
                 ov = ov.slice(slice, add, remove);
             } else {
-                if let Err(c) = exactly(item, &["cell", "value"]) {
-                    return Err(bad(c));
-                }
-                let cell = match self.cell_ref_of(item.get("cell").unwrap_or(&Value::Null), at, principal, false) {
-                    Ok(c) => c,
-                    Err(r) => return Err(r),
-                };
-                let value = match typed(item.get("value").unwrap_or(&Value::Null)) {
-                    Ok(s) => s,
-                    Err(c) => return Err(bad(c)),
-                };
+                exactly(item, &["cell", "value"]).map_err(bad)?;
+                let cell = self.cell_ref_of(item.get("cell").unwrap_or(&Value::Null), at, principal, false)?;
+                let value = typed(item.get("value").unwrap_or(&Value::Null)).map_err(bad)?;
                 ov = ov.value(cell, value);
             }
         }

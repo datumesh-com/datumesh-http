@@ -95,7 +95,7 @@ async fn without_asof_all_scenarios_state_one_asof() {
 }
 
 /// 3. One item that faults, one name not bound, one text that does not parse, one restricted by policy: each its own envelope and
-/// status (that `/whatif` gives for it alone); the others right.
+///    status (that `/whatif` gives for it alone); the others right.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_item_that_fails_has_its_own_envelope_and_the_others_are_right() {
     let c = calc();
