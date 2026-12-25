@@ -21,6 +21,7 @@ use crate::config::{Config, ConfigError, Rule};
 use crate::envelope::{self, Cache, Reply};
 use crate::foreign::{host_of, CrossMesh, Foreign, ForeignError, KeyCache};
 use crate::jobs::Jobs;
+use crate::kept::{Shares, Weighed};
 use crate::limit::Limiter;
 use crate::metrics::Metrics;
 use crate::pool::Pool;
@@ -123,8 +124,10 @@ impl MeshBuilder {
     }
 
     /// The megabytes of answers and lists the engine keeps between requests (default 256; the engine's
-    /// `kept_bytes`, 1 MB = 1,048,576 bytes). 0 keeps nothing. A larger value makes repeated requests faster and the
-    /// mesh use more memory; a smaller one the opposite. No figure changes. A value too large for a `usize` of bytes
+    /// `kept_bytes`, 1 MB = 1,048,576 bytes), and by it what the mesh keeps beside the engine: at most half of it more for
+    /// its own caches of answers, and a quarter more for encoded slices. 0 keeps nothing. A larger value makes repeated
+    /// requests faster and the mesh use more memory; a smaller one the opposite. No figure changes, but fewer answers can
+    /// be served as `stale` when another mesh cannot be reached: a last good answer not kept is not there. A value too large for a `usize` of bytes
     /// is `usize::MAX`, no bound.
     pub fn kept_megabytes(mut self, mb: usize) -> Self {
         self.kept_megabytes = Some(mb);
@@ -187,9 +190,9 @@ impl MeshBuilder {
         if let Some(n) = self.memo_capacity {
             b = b.memo_capacity(n);
         }
-        if let Some(mb) = self.kept_megabytes {
-            b = b.kept_bytes(mb.saturating_mul(1 << 20));
-        }
+        let kept_bytes = self.kept_megabytes.unwrap_or(crate::config::DEFAULT_KEPT_MB).saturating_mul(1 << 20);
+        b = b.kept_bytes(kept_bytes);
+        let shares = Shares::of(kept_bytes);
         let engine = Arc::new(b.build().map_err(BuildError::Engine)?);
         foreign.set_engine(Arc::downgrade(&engine));
         let config = self.config;
@@ -221,14 +224,14 @@ impl MeshBuilder {
             clock: self.clock,
             keys,
             foreign,
-            descriptors: Mutex::new(HashMap::new()),
-            last_good: Mutex::new(HashMap::new()),
-            infos: (0..32).map(|_| Mutex::new(HashMap::new())).collect(),
-            by_hash: (0..32).map(|_| Mutex::new(HashMap::new())).collect(),
-            latest: Latest::new(),
-            targets: Targets::new(),
+            descriptors: Mutex::new(Weighed::new(shares.descriptors)),
+            last_good: Mutex::new(Weighed::new(shares.last_good)),
+            infos: (0..SHARDS).map(|_| Mutex::new(Weighed::new(shares.infos / SHARDS))).collect(),
+            by_hash: (0..SHARDS).map(|_| Mutex::new(Weighed::new(shares.by_hash / SHARDS))).collect(),
+            latest: Latest::new(shares.latest),
+            targets: Targets::new(shares.targets),
             follow: Arc::new(crate::follow::Follow::default()),
-            slice_bodies: Mutex::new(crate::slice::BodyCache::default()),
+            slice_bodies: Mutex::new(crate::slice::BodyCache::new(shares.bodies)),
             known: Mutex::new(crate::describe::Index::default()),
             links: Mutex::new(crate::links::Links::default()),
             started: Instant::now(),
@@ -466,6 +469,16 @@ pub(crate) struct ReceiptInfo {
     pub(crate) ok: crate::envelope::Bytes,
 }
 
+impl ReceiptInfo {
+    /// An estimate of the bytes it takes: the receipt, its parsed form (its texts and its payload) and its envelope.
+    fn weight(&self) -> usize {
+        1_500 + 3 * self.receipt.len() + self.ok.len()
+    }
+}
+
+/// The parts each cache is split in, so that requests do not wait for one lock.
+const SHARDS: usize = 32;
+
 pub(crate) struct Inner {
     pub(crate) config: Config,
     pub(crate) store: Arc<dyn Store + Send + Sync>,
@@ -479,10 +492,10 @@ pub(crate) struct Inner {
     pub(crate) listing_lookups: std::sync::atomic::AtomicU64,
     pub(crate) keys: Arc<KeyCache>,
     pub(crate) foreign: Arc<Foreign>,
-    descriptors: Mutex<HashMap<String, Arc<FunctionDescriptor>>>,
-    last_good: Mutex<HashMap<String, LastGood>>,
-    infos: Vec<Mutex<HashMap<u64, Arc<ReceiptInfo>>>>,
-    by_hash: Vec<Mutex<HashMap<String, Arc<ReceiptInfo>>>>,
+    descriptors: Mutex<Weighed<String, Arc<FunctionDescriptor>>>,
+    last_good: Mutex<Weighed<String, LastGood>>,
+    infos: Vec<Mutex<Weighed<u64, Arc<ReceiptInfo>>>>,
+    by_hash: Vec<Mutex<Weighed<String, Arc<ReceiptInfo>>>>,
     latest: Latest,
     targets: Targets,
     /// The store's order-number horizon the caches have caught up with (0.7.1, the stale read; see `follow`).
@@ -892,8 +905,8 @@ thread_local! {
     static FOREIGN_DETAIL: std::cell::Cell<Option<datumesh_core::ForeignDetail>> = const { std::cell::Cell::new(None) };
 }
 
-/// Latest answers by key: the receipt, the cell id and the asof answered at.
-type LatestShard = RwLock<HashMap<String, (Arc<ReceiptInfo>, String, String)>>;
+/// Latest answers by key: the receipt and the asof answered at.
+type LatestShard = RwLock<HashMap<String, (Arc<ReceiptInfo>, String)>>;
 
 /// The latest answers of local stored cells, as of when they were answered: such an answer
 /// stands for every later asof until a version of the cell is added, which the mesh is told
@@ -901,12 +914,25 @@ type LatestShard = RwLock<HashMap<String, (Arc<ReceiptInfo>, String, String)>>;
 /// (the cell id, the memo) on the hottest path: warm gets of stored cells.
 struct Latest {
     shards: Vec<LatestShard>,
-    by_cell: Mutex<HashMap<String, Vec<String>>>,
+    /// The keys of each cell's answers, with their weight: at most `most` bytes in all, then it starts afresh.
+    by_cell: Mutex<ByCell>,
+    most: usize,
+}
+
+/// The keys of [`Latest`] by cell id, and what the answers weigh.
+#[derive(Default)]
+struct ByCell {
+    keys: HashMap<String, Vec<(String, usize)>>,
+    bytes: usize,
 }
 
 impl Latest {
-    fn new() -> Latest {
-        Latest { shards: (0..32).map(|_| RwLock::new(HashMap::new())).collect(), by_cell: Mutex::new(HashMap::new()) }
+    fn new(most: usize) -> Latest {
+        Latest {
+            shards: (0..SHARDS).map(|_| RwLock::new(HashMap::new())).collect(),
+            by_cell: Mutex::new(ByCell::default()),
+            most,
+        }
     }
 
     fn shard(&self, key: &str) -> &LatestShard {
@@ -919,33 +945,46 @@ impl Latest {
     /// The answer for `key` as of `a`, if one answered as of `a` or earlier is held.
     fn get(&self, key: &str, a: &str) -> Option<Arc<ReceiptInfo>> {
         let m = self.shard(key).read().unwrap_or_else(|p| p.into_inner());
-        let (info, _, at) = m.get(key)?;
+        let (info, at) = m.get(key)?;
         (a >= at.as_str()).then(|| info.clone())
     }
 
     fn put(&self, key: String, cell_id: String, info: Arc<ReceiptInfo>, at: String) {
-        {
-            let mut b = self.by_cell.lock().unwrap_or_else(|p| p.into_inner());
-            if b.len() > 200_000 {
-                b.clear();
-                for s in &self.shards {
-                    s.write().unwrap_or_else(|p| p.into_inner()).clear();
-                }
-            }
-            b.entry(cell_id.clone()).or_default().push(key.clone());
+        let weight = info.weight() + 2 * key.len() + cell_id.len();
+        if weight > self.most {
+            return;
         }
-        self.shard(&key).write().unwrap_or_else(|p| p.into_inner()).insert(key, (info, cell_id, at));
+        // The keys first and held, so that a cell forgotten meanwhile leaves no answer without its key.
+        let mut b = self.by_cell.lock().unwrap_or_else(|p| p.into_inner());
+        if b.bytes + weight > self.most {
+            self.empty(&mut b);
+        }
+        let ByCell { keys, bytes } = &mut *b;
+        let of = keys.entry(cell_id).or_default();
+        match of.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, w)) => *bytes = *bytes - std::mem::replace(w, weight) + weight,
+            None => {
+                of.push((key.clone(), weight));
+                *bytes += weight;
+            }
+        }
+        self.shard(&key).write().unwrap_or_else(|p| p.into_inner()).insert(key, (info, at));
     }
 
     fn forget(&self, cell_id: &str) {
-        let keys = self.by_cell.lock().unwrap_or_else(|p| p.into_inner()).remove(cell_id).unwrap_or_default();
-        for k in keys {
+        let mut b = self.by_cell.lock().unwrap_or_else(|p| p.into_inner());
+        for (k, w) in b.keys.remove(cell_id).unwrap_or_default() {
+            b.bytes -= w;
             self.shard(&k).write().unwrap_or_else(|p| p.into_inner()).remove(&k);
         }
     }
 
     fn clear(&self) {
-        self.by_cell.lock().unwrap_or_else(|p| p.into_inner()).clear();
+        self.empty(&mut self.by_cell.lock().unwrap_or_else(|p| p.into_inner()));
+    }
+
+    fn empty(&self, b: &mut ByCell) {
+        *b = ByCell::default();
         for s in &self.shards {
             s.write().unwrap_or_else(|p| p.into_inner()).clear();
         }
@@ -955,17 +994,18 @@ impl Latest {
 /// Cell URI rests already parsed, by function hash (parsing depends on the signature
 /// alone): resolving a hot cell costs a binding lookup and no parse.
 struct Targets {
-    #[allow(clippy::type_complexity)]
-    shards: Vec<RwLock<HashMap<String, HashMap<String, Arc<Target>>>>>,
+    shards: Vec<TargetShard>,
 }
 
+/// Parsed targets by function hash and rest.
+type TargetShard = RwLock<Weighed<(String, String), Arc<Target>>>;
+
 impl Targets {
-    fn new() -> Targets {
-        Targets { shards: (0..32).map(|_| RwLock::new(HashMap::new())).collect() }
+    fn new(most: usize) -> Targets {
+        Targets { shards: (0..SHARDS).map(|_| RwLock::new(Weighed::new(most / SHARDS))).collect() }
     }
 
-    #[allow(clippy::type_complexity)]
-    fn shard(&self, rest: &str) -> &RwLock<HashMap<String, HashMap<String, Arc<Target>>>> {
+    fn shard(&self, rest: &str) -> &TargetShard {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
         rest.hash(&mut h);
@@ -973,19 +1013,15 @@ impl Targets {
     }
 
     fn get(&self, fn_hash: &str, rest: &str) -> Option<Arc<Target>> {
-        self.shard(rest).read().unwrap_or_else(|p| p.into_inner()).get(rest)?.get(fn_hash).cloned()
+        let key = (fn_hash.to_string(), rest.to_string());
+        self.shard(rest).read().unwrap_or_else(|p| p.into_inner()).get(&key).cloned()
     }
 
     fn put(&self, rest: &str, t: &Arc<Target>) {
-        let mut m = self.shard(rest).write().unwrap_or_else(|p| p.into_inner());
-        if m.len() >= 4_096 {
-            m.clear();
-        }
-        let v = m.entry(rest.to_string()).or_default();
-        if v.len() >= 8 {
-            v.clear();
-        }
-        v.insert(t.bound.fn_hash.clone(), t.clone());
+        // The rest, the URI and the key, and the arguments twice, each in a map of its own.
+        let weight = 2_000 + 6 * rest.len();
+        let key = (t.bound.fn_hash.clone(), rest.to_string());
+        self.shard(rest).write().unwrap_or_else(|p| p.into_inner()).insert(key, t.clone(), weight);
     }
 }
 
@@ -1038,10 +1074,8 @@ impl Inner {
         // are answered from the store only. The cache is keyed by the stored hash, never the stand-in's.
         let d = Arc::new(crate::unrunnable::descriptor(&bytes).map_err(|_| ErrorCode::FnUnavailable)?);
         let mut m = self.descriptors.lock().unwrap_or_else(|p| p.into_inner());
-        if m.len() > 10_000 {
-            m.clear();
-        }
-        m.insert(fn_hash.to_string(), d.clone());
+        // Its texts twice over: the parsed form holds each apart.
+        m.insert(fn_hash.to_string(), d.clone(), 1_000 + 3 * bytes.len());
         Ok(d)
     }
 
@@ -1058,10 +1092,9 @@ impl Inner {
         let mut reply = Reply::json(200, info.ok.clone(), Cache::Immutable);
         if target.asof().is_none() {
             let mut lg = self.last_good.lock().unwrap_or_else(|p| p.into_inner());
-            if lg.len() > 100_000 {
-                lg.clear();
-            }
-            lg.insert(last_good_key(target), LastGood { info, at: Instant::now() });
+            let key = last_good_key(target);
+            let weight = info.weight() + key.len();
+            lg.insert(key, LastGood { info, at: Instant::now() }, weight);
         }
         self.cache_rules(&mut reply, target, a, now, private, link);
         reply
@@ -1137,10 +1170,7 @@ impl Inner {
             ok: ok.into(),
         });
         let mut m = shard.lock().unwrap_or_else(|p| p.into_inner());
-        if m.len() >= 4_096 {
-            m.clear();
-        }
-        m.insert(key, info.clone());
+        m.insert(key, info.clone(), info.weight());
         Some(info)
     }
 
@@ -1156,10 +1186,7 @@ impl Inner {
         let bytes = self.store.receipt(hash)?;
         let info = self.receipt_info(&bytes)?;
         let mut m = shard.lock().unwrap_or_else(|p| p.into_inner());
-        if m.len() >= 2_048 {
-            m.clear();
-        }
-        m.insert(hash.to_string(), info.clone());
+        m.insert(hash.to_string(), info.clone(), info.weight());
         Some(info)
     }
 

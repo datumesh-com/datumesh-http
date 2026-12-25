@@ -164,6 +164,7 @@ pub mod foreign;
 mod http;
 mod instant;
 mod jobs;
+mod kept;
 pub mod keydoc;
 mod keynames;
 mod limit;
