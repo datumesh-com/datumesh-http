@@ -63,6 +63,7 @@ pub struct MeshBuilder {
     licence: Option<String>,
     memo_capacity: Option<usize>,
     kept_megabytes: Option<usize>,
+    keep_at_limit: bool,
 }
 
 impl std::fmt::Debug for MeshBuilder {
@@ -134,6 +135,14 @@ impl MeshBuilder {
         self
     }
 
+    /// Whether the engine keeps what a question had finished when it stopped at its limit (the engine's
+    /// `keep_at_limit`): the same question asked again then goes on from there. Off by default: a mesh answers anyone,
+    /// and a question that will not end would write to its store at each try. Provisional.
+    pub fn keep_at_limit(mut self, keep: bool) -> Self {
+        self.keep_at_limit = keep;
+        self
+    }
+
     /// Checks the configuration, builds the engine (its key must be published in the store's
     /// namespace record for the host) and the mesh.
     pub fn build(self) -> Result<Mesh, BuildError> {
@@ -191,7 +200,7 @@ impl MeshBuilder {
             b = b.memo_capacity(n);
         }
         let kept_bytes = self.kept_megabytes.unwrap_or(crate::config::DEFAULT_KEPT_MB).saturating_mul(1 << 20);
-        b = b.kept_bytes(kept_bytes);
+        b = b.kept_bytes(kept_bytes).keep_at_limit(self.keep_at_limit);
         let shares = Shares::of(kept_bytes);
         let engine = Arc::new(b.build().map_err(BuildError::Engine)?);
         foreign.set_engine(Arc::downgrade(&engine));
@@ -1650,6 +1659,7 @@ impl Mesh {
             licence: None,
             memo_capacity: None,
             kept_megabytes: None,
+            keep_at_limit: false,
         }
     }
 

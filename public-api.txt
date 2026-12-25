@@ -992,6 +992,7 @@ impl datumesh_http::MeshBuilder
 pub fn datumesh_http::MeshBuilder::build(self) -> core::result::Result<datumesh_http::Mesh, datumesh_http::BuildError>
 pub fn datumesh_http::MeshBuilder::clock(self, alloc::rcs::arc::Arc<dyn datumesh_engine::clock::Clock>) -> Self
 pub fn datumesh_http::MeshBuilder::fuel(self, u64) -> Self
+pub fn datumesh_http::MeshBuilder::keep_at_limit(self, bool) -> Self
 pub fn datumesh_http::MeshBuilder::kept_megabytes(self, usize) -> Self
 pub fn datumesh_http::MeshBuilder::licence(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn datumesh_http::MeshBuilder::memo_capacity(self, usize) -> Self
