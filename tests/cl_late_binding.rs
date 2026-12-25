@@ -348,7 +348,7 @@ async fn describe_names_where_a_rebuilt_method_came_from() {
 
 fn refused(lite: &Lite, line: String) -> (usize, String) {
     let before = snapshot(lite);
-    let e = publish(lite, "bad.jsonl", &[line], NOW).err().expect("refused");
+    let e = publish(lite, "bad.jsonl", &[line], NOW).expect_err("refused");
     assert_eq!(snapshot(lite), before, "nothing is written: {e}");
     (e.line, e.detail)
 }
