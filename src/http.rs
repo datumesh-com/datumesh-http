@@ -1588,9 +1588,9 @@ async fn around(State(mesh): State<Mesh>, req: Request, next: Next) -> Response 
 /// `POST /whatif` (spec-0.6.0, 5.9): the scenario of a cell under overrides, labelled a scenario,
 /// never a fact.
 #[utoipa::path(post, path = "/whatif",
-    request_body(content = String, description = "The JSON of 5.9: `cell`, `asof`?, `overrides`, `solve`?", content_type = "application/json"),
+    request_body(content = String, description = "The JSON of 5.9: `cell`, `asof`?, `overrides`, `solve`?; or `cells`, a list of at most 64, in place of `cell` (provisional, no `solve`)", content_type = "application/json"),
     responses(
-        (status = 200, description = "`scenario`: `{asof, cell, overrides, type, value[, solved]}`, no receipt", content_type = "application/json"),
+        (status = 200, description = "`scenario`: `{asof, cell, overrides, type, value[, solved]}`, no receipt; with `cells`, a list of `{envelope, request, status}` in the order asked", content_type = "application/json"),
         (status = 400, description = "`bad_request`", content_type = "application/json"),
         (status = 404, description = "`not_covered`, with `fault` when the scenario faulted or has no solution", content_type = "application/json"),
         (status = 500, description = "`error`", content_type = "application/json"),
@@ -1617,6 +1617,13 @@ async fn whatif(State(mesh): State<Mesh>, headers: HeaderMap, req: Request) -> R
             Some(Ok(Some(l))) => return to_response(crate::listing::refusal(&l)),
             Some(Ok(None)) => {}
             _ => return to_response(crate::listing::unavailable()),
+        }
+    }
+    // Several cells under one set of overrides cost what they would one by one.
+    let more = crate::scenario::asked(&body) - 1;
+    if more > 0 {
+        if let Err(r) = admit(&inner, &client, more as u32) {
+            return to_response(r);
         }
     }
     let mesh2 = mesh.clone();

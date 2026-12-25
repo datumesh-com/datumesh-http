@@ -6,6 +6,10 @@
 //! overrides `{slice, add, remove}`), and optional `solve` (`vary`, `target`, `equals`, `lo`, `hi`).
 //! Any other member is `E_SCHEMA`; so is a missing `cell` or `overrides`, and empty overrides
 //! without `solve`.
+//!
+//! `cells`, a list of cells, in place of `cell` (provisional) asks the scenario of each under the same overrides and as of
+//! one instant: 200 with a list, one `{"envelope", "request", "status"}` for each in the order asked, as a batch's items
+//! (5.7) with the request as it was given. One's error is its own; an error of the body or of an override refuses them all.
 use datumesh_core::json::{self, Value};
 use datumesh_core::{Answer, Cell, CellRef, CycleFix, ErrorCode, Fault, Scalar, Scenario, Type};
 use datumesh_engine::{EngineError, Overrides, ScenarioAnswer, ScenarioOverride, Solve};
@@ -14,6 +18,17 @@ use crate::apikeys::Principal;
 use crate::call::{self, Target};
 use crate::envelope::{self, Cache, Reply};
 use crate::mesh::Inner;
+
+/// The most cells one request may ask under one set of overrides (provisional).
+pub(crate) const MAX_CELLS: usize = 64;
+
+/// How many cells the body asks: what a mesh charges for it.
+pub(crate) fn asked(body: &[u8]) -> usize {
+    match json::parse(body).ok().as_ref().and_then(|v| v.get("cells")) {
+        Some(Value::Array(a)) => a.len().clamp(1, MAX_CELLS),
+        _ => 1,
+    }
+}
 
 /// A `bad_request` reply with `code`.
 fn bad(code: ErrorCode) -> Reply {
@@ -135,7 +150,7 @@ impl Inner {
         }
     }
 
-    /// `POST /whatif`: the scenario of the body's cell under its overrides (5.9).
+    /// `POST /whatif`: the scenario of the body's cell, or of each of its cells, under its overrides (5.9).
     pub(crate) fn whatif(&self, body: &[u8], principal: Option<&Principal>) -> Reply {
         let v = match json::parse(body) {
             Ok(v) => v,
@@ -143,13 +158,24 @@ impl Inner {
         };
         let Value::Object(members) = &v else { return bad(ErrorCode::Schema) };
         for (k, _) in members {
-            if !matches!(k.as_str(), "cell" | "asof" | "overrides" | "solve") {
+            if !matches!(k.as_str(), "cell" | "cells" | "asof" | "overrides" | "solve") {
                 return bad(ErrorCode::Schema);
             }
         }
+        let many = match v.get("cells") {
+            None => None,
+            // One or the other; a solve is of one cell.
+            Some(_) if v.get("cell").is_some() || v.get("solve").is_some() => return bad(ErrorCode::Schema),
+            Some(Value::Array(a)) if a.len() > MAX_CELLS => return bad(ErrorCode::CanonLimit),
+            Some(Value::Array(a)) => match a.iter().map(Value::as_str).collect::<Option<Vec<&str>>>() {
+                Some(texts) => Some(texts),
+                None => return bad(ErrorCode::Schema),
+            },
+            Some(_) => return bad(ErrorCode::Schema),
+        };
         let (asof, Some(cell_text), Some(overrides), solve) = (
             opt_text(&v, "asof"),
-            v.get("cell").and_then(Value::as_str),
+            if many.is_some() { Some("") } else { v.get("cell").and_then(Value::as_str) },
             v.get("overrides").and_then(|o| match o {
                 Value::Array(a) => Some(a),
                 _ => None,
@@ -172,100 +198,20 @@ impl Inner {
         }
         let now = self.now();
         let at = asof.clone().unwrap_or_else(|| now.clone());
+        if let Some(texts) = many {
+            return match self.overrides_of(overrides, &at, principal) {
+                Ok(ov) => self.whatif_many(&texts, &at, &ov, principal),
+                Err(r) => r,
+            };
+        }
         let target = match self.whatif_cell(cell_text, &at, principal, false) {
             Ok(t) => t,
             Err(r) => return r,
         };
-        let mut ov = Overrides::new();
-        for item in overrides {
-            let Value::Object(_) = item else { return bad(ErrorCode::Schema) };
-            if item.get("slice").is_some() {
-                // R3: `members` replaces the slice's whole member set and excludes `add` and `remove` (5.9).
-                if item.get("members").is_some() {
-                    if item.get("add").is_some() || item.get("remove").is_some() {
-                        return bad(ErrorCode::SliceMember);
-                    }
-                    if let Err(c) = exactly(item, &["slice", "members"]) {
-                        return bad(c);
-                    }
-                    let slice = match self.cell_ref_of(item.get("slice").unwrap_or(&Value::Null), &at, principal, true)
-                    {
-                        Ok(c) => c,
-                        Err(r) => return r,
-                    };
-                    let Some(Value::Array(items)) = item.get("members") else { return bad(ErrorCode::Schema) };
-                    let mut members = Vec::new();
-                    for m in items {
-                        if let Err(c) = exactly(m, &["cell", "value"]) {
-                            return bad(c);
-                        }
-                        let cell = match self.cell_ref_of(m.get("cell").unwrap_or(&Value::Null), &at, principal, false)
-                        {
-                            Ok(c) => c,
-                            Err(r) => return r,
-                        };
-                        let value = match typed(m.get("value").unwrap_or(&Value::Null)) {
-                            Ok(s) => s,
-                            Err(c) => return bad(c),
-                        };
-                        members.push((cell, value));
-                    }
-                    ov = ov.slice_members(slice, members);
-                    continue;
-                }
-                if let Err(c) = exactly(item, &["slice", "add", "remove"]) {
-                    return bad(c);
-                }
-                let slice = match self.cell_ref_of(item.get("slice").unwrap_or(&Value::Null), &at, principal, true) {
-                    Ok(c) => c,
-                    Err(r) => return r,
-                };
-                let add_items = match item.get("add") {
-                    Some(Value::Array(a)) => a,
-                    _ => return bad(ErrorCode::Schema),
-                };
-                let mut add = Vec::new();
-                for a in add_items {
-                    if let Err(c) = exactly(a, &["cell", "value"]) {
-                        return bad(c);
-                    }
-                    let cell = match self.cell_ref_of(a.get("cell").unwrap_or(&Value::Null), &at, principal, false) {
-                        Ok(c) => c,
-                        Err(r) => return r,
-                    };
-                    let value = match typed(a.get("value").unwrap_or(&Value::Null)) {
-                        Ok(s) => s,
-                        Err(c) => return bad(c),
-                    };
-                    add.push((cell, value));
-                }
-                let remove_items = match item.get("remove") {
-                    Some(Value::Array(r)) => r,
-                    _ => return bad(ErrorCode::Schema),
-                };
-                let mut remove: Vec<CellRef> = Vec::new();
-                for r in remove_items {
-                    match self.cell_ref_of(r, &at, principal, false) {
-                        Ok(c) => remove.push(c),
-                        Err(reply) => return reply,
-                    }
-                }
-                ov = ov.slice(slice, add, remove);
-            } else {
-                if let Err(c) = exactly(item, &["cell", "value"]) {
-                    return bad(c);
-                }
-                let cell = match self.cell_ref_of(item.get("cell").unwrap_or(&Value::Null), &at, principal, false) {
-                    Ok(c) => c,
-                    Err(r) => return r,
-                };
-                let value = match typed(item.get("value").unwrap_or(&Value::Null)) {
-                    Ok(s) => s,
-                    Err(c) => return bad(c),
-                };
-                ov = ov.value(cell, value);
-            }
-        }
+        let ov = match self.overrides_of(overrides, &at, principal) {
+            Ok(ov) => ov,
+            Err(r) => return r,
+        };
         let solve = match solve {
             None => None,
             Some(s) => {
@@ -294,6 +240,104 @@ impl Inner {
             Ok(a) => self.scenario_reply(a),
             Err(e) => self.whatif_error(e),
         }
+    }
+
+    /// The overrides of a body (5.9), its cells resolved as of `at`; or the refusal of the first that is not one.
+    fn overrides_of(&self, items: &[Value], at: &str, principal: Option<&Principal>) -> Result<Overrides, Reply> {
+        let mut ov = Overrides::new();
+        for item in items {
+            let Value::Object(_) = item else { return Err(bad(ErrorCode::Schema)) };
+            if item.get("slice").is_some() {
+                // R3: `members` replaces the slice's whole member set and excludes `add` and `remove` (5.9).
+                if item.get("members").is_some() {
+                    if item.get("add").is_some() || item.get("remove").is_some() {
+                        return Err(bad(ErrorCode::SliceMember));
+                    }
+                    exactly(item, &["slice", "members"]).map_err(bad)?;
+                    let slice = self.cell_ref_of(item.get("slice").unwrap_or(&Value::Null), at, principal, true)?;
+                    let Some(Value::Array(given)) = item.get("members") else { return Err(bad(ErrorCode::Schema)) };
+                    let mut members = Vec::new();
+                    for m in given {
+                        exactly(m, &["cell", "value"]).map_err(bad)?;
+                        let cell = self.cell_ref_of(m.get("cell").unwrap_or(&Value::Null), at, principal, false)?;
+                        let value = typed(m.get("value").unwrap_or(&Value::Null)).map_err(bad)?;
+                        members.push((cell, value));
+                    }
+                    ov = ov.slice_members(slice, members);
+                    continue;
+                }
+                exactly(item, &["slice", "add", "remove"]).map_err(bad)?;
+                let slice = self.cell_ref_of(item.get("slice").unwrap_or(&Value::Null), at, principal, true)?;
+                let add_items = match item.get("add") {
+                    Some(Value::Array(a)) => a,
+                    _ => return Err(bad(ErrorCode::Schema)),
+                };
+                let mut add = Vec::new();
+                for a in add_items {
+                    exactly(a, &["cell", "value"]).map_err(bad)?;
+                    let cell = self.cell_ref_of(a.get("cell").unwrap_or(&Value::Null), at, principal, false)?;
+                    let value = typed(a.get("value").unwrap_or(&Value::Null)).map_err(bad)?;
+                    add.push((cell, value));
+                }
+                let remove_items = match item.get("remove") {
+                    Some(Value::Array(r)) => r,
+                    _ => return Err(bad(ErrorCode::Schema)),
+                };
+                let mut remove: Vec<CellRef> = Vec::new();
+                for r in remove_items {
+                    remove.push(self.cell_ref_of(r, at, principal, false)?);
+                }
+                ov = ov.slice(slice, add, remove);
+            } else {
+                exactly(item, &["cell", "value"]).map_err(bad)?;
+                let cell = self.cell_ref_of(item.get("cell").unwrap_or(&Value::Null), at, principal, false)?;
+                let value = typed(item.get("value").unwrap_or(&Value::Null)).map_err(bad)?;
+                ov = ov.value(cell, value);
+            }
+        }
+        Ok(ov)
+    }
+
+    /// The scenario of each of `texts` under `ov` as of `at`: a list of `{"envelope", "request", "status"}` in order.
+    fn whatif_many(&self, texts: &[&str], at: &str, ov: &Overrides, principal: Option<&Principal>) -> Reply {
+        let mut replies: Vec<Option<Reply>> = Vec::with_capacity(texts.len());
+        let (mut asked, mut places) = (Vec::new(), Vec::new());
+        for (i, text) in texts.iter().enumerate() {
+            replies.push(match self.whatif_cell(text, at, principal, false) {
+                // The asof is the body's: one for all.
+                Ok(t) if t.reference.asof.is_some() => Some(bad(ErrorCode::Schema)),
+                Ok(t) => {
+                    asked.push(t.reference.clone());
+                    places.push(i);
+                    None
+                }
+                Err(r) => Some(r),
+            });
+        }
+        let answers = match self.engine.whatif_many(&asked, Some(at), ov) {
+            Ok(a) => a,
+            Err(e) => return self.whatif_error(e),
+        };
+        for (i, answer) in places.into_iter().zip(answers) {
+            replies[i] = Some(match answer {
+                Ok(a) => self.scenario_reply(a),
+                Err(e) => self.whatif_error(e),
+            });
+        }
+        let mut out = b"[".to_vec();
+        for (text, reply) in texts.iter().zip(&replies) {
+            let Some(reply) = reply else { return envelope::error_reply(ErrorCode::EvalUnavailable) };
+            if out.len() > 1 {
+                out.push(b',');
+            }
+            out.extend_from_slice(b"{\"envelope\":");
+            out.extend_from_slice(&reply.body);
+            out.extend_from_slice(b",\"request\":");
+            out.extend_from_slice(&Value::String(text.to_string()).to_jcs());
+            out.extend_from_slice(format!(",\"status\":{}}}", reply.status).as_bytes());
+        }
+        out.push(b']');
+        Reply::json(200, out, Cache::NoStore)
     }
 
     /// The scenario answer (5.9): the envelope the core's builder makes, checked by its rules.

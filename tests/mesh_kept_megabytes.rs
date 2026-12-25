@@ -42,6 +42,9 @@ async fn mesh(mb: Option<usize>, cells: usize) -> Node {
     a
 }
 
+/// The status and the receipt's value of each answer, in turn.
+type Answers = Vec<(u16, Option<Vec<u8>>)>;
+
 fn value_of(r: &Resp) -> Option<Vec<u8>> {
     r.json().get("receipt").and_then(|x| x.get("value")).map(Value::to_jcs)
 }
@@ -55,7 +58,7 @@ fn paths(cells: usize) -> Vec<String> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_answers_of_many_cells_are_the_same_with_0_1_and_the_default() {
     const CELLS: usize = 300;
-    let mut seen: Vec<(String, Vec<(u16, Option<Vec<u8>>)>)> = Vec::new();
+    let mut seen: Vec<(String, Answers)> = Vec::new();
     for (name, mb) in [("0", Some(0)), ("1", Some(1)), ("default", None)] {
         let a = mesh(mb, CELLS).await;
         let ps = paths(CELLS);

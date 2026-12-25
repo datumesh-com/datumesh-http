@@ -19,7 +19,7 @@ use std::time::Instant;
 
 use datumesh_core::json::{self, Value};
 use datumesh_core::{Answer, ErrorCode, Fault, Receipt, Scalar, Slice, Type};
-use datumesh_formula::definition::{Callee, Callees};
+use datumesh_formula::definition::{add_object_lists, Callees};
 use datumesh_formula::eval::{self, Args, Binding, CellKey, PatternArg, SliceKey, Stop, Version, World};
 use datumesh_formula::{check_descriptor, define, read_names, Code, Compiled, Env, Function, Signature};
 use datumesh_store::Store;
@@ -28,6 +28,7 @@ use crate::apikeys::Principal;
 use crate::config::Rule;
 use crate::envelope::{self, Cache, Reply};
 use crate::mesh::Inner;
+use crate::publish::Callers;
 use crate::testrun::{self, Built, Overlay};
 
 /// The most bytes of a formula body (D30: more is `413` `E_TOO_LARGE`).
@@ -225,6 +226,11 @@ impl<'a> Run<'a> {
                     env.add_function(callee, &cv).map_err(|e| CalcError::Store(e.0))?;
                 }
             }
+            for h in testrun::pins(&function.body) {
+                if let Some(pb) = testrun::descriptor_of(self.store, &self.overlay, &h).map_err(CalcError::Store)? {
+                    env.add_pinned(&json::parse(&pb).map_err(store_err)?).map_err(|e| CalcError::Store(e.0))?;
+                }
+            }
             Some(check_descriptor(name, &v, &env).map_err(store_err)?)
         } else {
             None
@@ -348,33 +354,14 @@ impl<'a> Run<'a> {
     }
 }
 
-impl World for Run<'_> {
-    type Error = CalcError;
-
-    fn function(&mut self, name: &str, at: Option<&str>) -> Result<Option<Binding>, CalcError> {
-        let at = at.map_or_else(|| self.asof.clone(), str::to_string);
-        let Some((hash, start)) =
-            testrun::binding_of(self.store, &self.overlay, name, &at).map_err(CalcError::Store)?
-        else {
-            return Ok(None);
-        };
-        let b = self.compile(name, &hash)?;
-        Ok(Some(Binding { function: b.function.clone(), start }))
-    }
-
-    fn read(&mut self, cell: &CellKey, at: Option<&str>) -> Result<Option<Version>, Stop<CalcError>> {
-        self.charge(1)?;
-        let t = at.map_or_else(|| self.asof.clone(), str::to_string);
-        let Some((hash, _)) = testrun::binding_of(self.store, &self.overlay, &cell.name, &t)
-            .map_err(|e| Stop::World(CalcError::Store(e)))?
-        else {
-            return Err(Stop::Code(Code::Absent));
-        };
-        let id = testrun::cell_id(&cell.name, &hash, &cell.args);
+impl Run<'_> {
+    /// The cell `cell` of the function `hash`, as of `t`: what a read by name resolves to, or a pinned one's.
+    fn read_as(&mut self, cell: &CellKey, hash: &str, t: String) -> Result<Option<Version>, Stop<CalcError>> {
+        let id = testrun::cell_id(&cell.name, hash, &cell.args);
         if let Some(e) = self.refusal(&cell.name, &id) {
             return Err(Stop::World(e));
         }
-        let b = self.compile(&cell.name, &hash).map_err(Stop::World)?;
+        let b = self.compile(&cell.name, hash).map_err(Stop::World)?;
         let call = call_of(&cell.name, &cell.args);
         let Some(c) = &b.compiled else {
             // A stored cell: its version as of the read's time, with the receipt that answers.
@@ -422,6 +409,61 @@ impl World for Run<'_> {
         Ok(Some(Version { value: out.value, receipt_hash: receipt.unwrap_or_default(), tx: t.clone(), asof: t }))
     }
 
+    /// The cells `cells` of a computed function's slice, each evaluated, each with a value.
+    fn each(&mut self, slice: &SliceKey, cells: &[Args]) -> Result<Vec<(Args, Version)>, Stop<CalcError>> {
+        let mut out = Vec::with_capacity(cells.len());
+        for args in cells {
+            let key = CellKey { name: slice.name.clone(), args: args.clone() };
+            let Some(v) = self.read(&key, None)? else { return Err(Stop::Code(Code::Absent)) };
+            out.push((args.clone(), v));
+        }
+        Ok(out)
+    }
+}
+
+impl World for Run<'_> {
+    type Error = CalcError;
+
+    fn function(&mut self, name: &str, at: Option<&str>) -> Result<Option<Binding>, CalcError> {
+        let at = at.map_or_else(|| self.asof.clone(), str::to_string);
+        let Some((hash, start)) =
+            testrun::binding_of(self.store, &self.overlay, name, &at).map_err(CalcError::Store)?
+        else {
+            return Ok(None);
+        };
+        let b = self.compile(name, &hash)?;
+        Ok(Some(Binding { function: b.function.clone(), start }))
+    }
+
+    fn read(&mut self, cell: &CellKey, at: Option<&str>) -> Result<Option<Version>, Stop<CalcError>> {
+        self.charge(1)?;
+        let t = at.map_or_else(|| self.asof.clone(), str::to_string);
+        let Some((hash, _)) = testrun::binding_of(self.store, &self.overlay, &cell.name, &t)
+            .map_err(|e| Stop::World(CalcError::Store(e)))?
+        else {
+            return Err(Stop::Code(Code::Absent));
+        };
+        self.read_as(cell, &hash, t)
+    }
+
+    fn function_by_hash(&mut self, fn_hash: &str) -> Result<Option<Arc<Function>>, CalcError> {
+        // Only a stored body pins a read (`super`, 16.3), and `compile` holds what it pins under no name.
+        if let Some(b) = self.built.get(fn_hash) {
+            return Ok(Some(b.function.clone()));
+        }
+        let Some(bytes) = testrun::descriptor_of(self.store, &self.overlay, fn_hash).map_err(CalcError::Store)? else {
+            return Ok(None);
+        };
+        let v = json::parse(&bytes).map_err(store_err)?;
+        Ok(Some(Arc::new(Function::from_value(&v).map_err(|e| CalcError::Store(e.0))?)))
+    }
+
+    fn read_pinned(&mut self, fn_hash: &str, cell: &CellKey) -> Result<Option<Version>, Stop<CalcError>> {
+        self.charge(1)?;
+        let t = self.asof.clone();
+        self.read_as(cell, fn_hash, t)
+    }
+
     fn members(&mut self, slice: &SliceKey) -> Result<Vec<(Args, Version)>, Stop<CalcError>> {
         self.charge(1)?;
         let t = self.asof.clone();
@@ -436,14 +478,7 @@ impl World for Run<'_> {
         let b = self.compile(&slice.name, &hash).map_err(Stop::World)?;
         let members = if b.compiled.is_some() {
             // A computed function's slice: every cell of its extent, each evaluated, each with a value.
-            let argsets = eval::extent_cells(&b.function, slice).map_err(Stop::Code)?;
-            let mut out = Vec::with_capacity(argsets.len());
-            for args in argsets {
-                let key = CellKey { name: slice.name.clone(), args: args.clone() };
-                let Some(v) = self.read(&key, None)? else { return Err(Stop::Code(Code::Absent)) };
-                out.push((args, v));
-            }
-            out
+            self.each(slice, &eval::extent_cells(&b.function, slice).map_err(Stop::Code)?)?
         } else {
             // A slice read once per run is remembered (7a (iii)); its fuel is charged below, on every read.
             let key = format!("{slice:?}|{hash}");
@@ -457,6 +492,16 @@ impl World for Run<'_> {
                 }
             }
         };
+        self.charge(members.len() as u64)?;
+        Ok(members)
+    }
+
+    fn members_at(&mut self, slice: &SliceKey, cells: &[Args]) -> Result<Vec<(Args, Version)>, Stop<CalcError>> {
+        self.charge(1)?;
+        if let Some(e) = self.refusal(&slice.name, &slice.name) {
+            return Err(Stop::World(e));
+        }
+        let members = self.each(slice, cells)?;
         self.charge(members.len() as u64)?;
         Ok(members)
     }
@@ -570,20 +615,6 @@ fn budget_reply() -> Reply {
     raw(503, "error", "E_EVAL_BUDGET")
 }
 
-/// The store as the formula define's callee source (formula's `Callees`): each name's binding as of the asof, its
-/// descriptor as stored. A class is not a callee here (as before): a body that reads one is refused by the define.
-struct StoreCallees<'a>(&'a (dyn Store + Send + Sync));
-
-impl Callees for StoreCallees<'_> {
-    fn callee(&self, name: &str, at: &str) -> Result<Option<Callee>, String> {
-        let store = self.0;
-        let Some(b) = store.resolve_binding(name, at).map_err(|e| e.to_string())? else { return Ok(None) };
-        let bytes = store.descriptor(&b.fn_hash).ok_or_else(|| format!("descriptor {} is not stored", b.fn_hash))?;
-        let descriptor = json::parse(&bytes).map_err(|e| e.to_string())?;
-        Ok(Some(Callee { fn_hash: b.fn_hash, start: b.tx, descriptor }))
-    }
-}
-
 impl Inner {
     /// `POST /x/calc` (Build 2 Part 3 addition): the value of the body's formula as of its asof (else
     /// the mesh's now), evaluated in a scope with its lineage. Nothing is written.
@@ -620,7 +651,7 @@ impl Inner {
         // descriptor as of the asof is read once, so a positional read binds by the callee's declared order (SPEC
         // 15.5). A name with no binding (a class, or a function the store does not hold) is left out, and the define
         // refuses it as before; an `@alias` is left to the define too.
-        let callees = StoreCallees(store);
+        let callees = Callers::of_store(store);
         let mut found: Vec<(String, Value)> = Vec::new();
         if let Ok(names) = read_names(formula) {
             for fq in names.iter().filter(|n| !n.starts_with('@')) {
@@ -636,18 +667,32 @@ impl Inner {
         // first (as before); the first that the body satisfies is its type. Any other refusal is the answer.
         let mut compiled: Option<Compiled> = None;
         let mut first_refusal: Option<datumesh_formula::Error> = None;
+        let mut held: Option<Env> = None;
         for ty in RESULT_TYPES {
             let sig = match Signature::from_value(&placeholder_signature(ty)) {
                 Ok(sig) => sig,
                 Err(_) => return envelope::error_reply(ErrorCode::EvalUnavailable),
             };
-            let mut env = Env::new(&format!("{}/calc", self.config.host), sig);
-            for (name, descriptor) in &found {
-                if env.add_function(name, descriptor).is_err() {
-                    return envelope::error_reply(ErrorCode::InputUnavailable);
+            let env = match &mut held {
+                Some(env) => {
+                    env.signature = sig;
+                    env
                 }
-            }
-            match define(formula, &env) {
+                None => {
+                    let mut env = Env::new(&format!("{}/calc", self.config.host), sig);
+                    for (name, descriptor) in &found {
+                        if env.add_function(name, descriptor).is_err() {
+                            return envelope::error_reply(ErrorCode::InputUnavailable);
+                        }
+                    }
+                    // How the objects of the classes read are listed, as a definition has it (SPEC 15.13, 16.1).
+                    if add_object_lists(&mut env, &callees, &at).is_err() {
+                        return envelope::error_reply(ErrorCode::InputUnavailable);
+                    }
+                    held.insert(env)
+                }
+            };
+            match define(formula, env) {
                 Ok(c) => {
                     compiled = Some(c);
                     break;
