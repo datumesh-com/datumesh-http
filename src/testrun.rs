@@ -324,6 +324,11 @@ fn descriptor_value<S: Store + ?Sized>(store: &S, ov: &Overlay, hash: &str) -> R
     json::parse(&bytes).map_err(|e| e.to_string())
 }
 
+/// The function hashes a stored body pins its reads to (`super`, 16.3).
+pub(crate) fn pins(body: &str) -> Vec<String> {
+    datumesh_formula::pinned_reads(body).unwrap_or_default().into_iter().map(|(_, h)| h).collect()
+}
+
 /// What the evaluator needs of a bound function: its signature and body, and its compiled form
 /// when it is computed.
 pub(crate) struct Built {
@@ -397,6 +402,10 @@ impl<'a, S: Store + ?Sized> Run<'a, S> {
                     let cv = descriptor_value(self.store, self.overlay, &h).map_err(RunError)?;
                     env.add_function(callee, &cv).map_err(|e| RunError(e.to_string()))?;
                 }
+            }
+            for h in pins(&function.body) {
+                let pv = descriptor_value(self.store, self.overlay, &h).map_err(RunError)?;
+                env.add_pinned(&pv).map_err(|e| RunError(e.to_string()))?;
             }
             Some(check_descriptor(name, &v, &env).map_err(|e| RunError(e.to_string()))?)
         } else {
@@ -549,22 +558,10 @@ impl<'a, S: Store + ?Sized> Run<'a, S> {
         }
         Ok(members.into_values().collect())
     }
-}
 
-impl<S: Store + ?Sized> World for Run<'_, S> {
-    type Error = RunError;
-
-    fn function(&mut self, name: &str, at: Option<&str>) -> Result<Option<Binding>, RunError> {
-        let at = at.map_or_else(|| self.asof.clone(), str::to_string);
-        let Some((hash, start)) = binding_of(self.store, self.overlay, name, &at).map_err(RunError)? else {
-            return Ok(None);
-        };
-        let b = self.built(name, &hash)?;
-        Ok(Some(Binding { function: b.function.clone(), start }))
-    }
-
-    fn read(&mut self, cell: &CellKey, at: Option<&str>) -> Result<Option<Version>, Stop<RunError>> {
-        let t = at.map_or_else(|| self.asof.clone(), str::to_string);
+    /// The cell `cell` as of `t`, of the function its name is bound to, or of the one a read is pinned to (`super`,
+    /// 16.3): an input the test gives answers for either.
+    fn read_as(&mut self, cell: &CellKey, pin: Option<&str>, t: String) -> Result<Option<Version>, Stop<RunError>> {
         let key = Run::<S>::key(&cell.name, &cell.args);
         if let Some(v) = self.overrides.get(&key) {
             return Ok(Some(Version { value: v.clone(), receipt_hash: String::new(), tx: t.clone(), asof: t }));
@@ -573,9 +570,13 @@ impl<S: Store + ?Sized> World for Run<'_, S> {
             self.events.insert(format!("absent:{}", cell.name));
             return Err(Stop::Code(Code::Absent));
         }
-        let Some((hash, _)) =
-            binding_of(self.store, self.overlay, &cell.name, &t).map_err(|e| Stop::World(RunError(e)))?
-        else {
+        let bound = match pin {
+            Some(h) => Some(h.to_string()),
+            None => binding_of(self.store, self.overlay, &cell.name, &t)
+                .map_err(|e| Stop::World(RunError(e)))?
+                .map(|(h, _)| h),
+        };
+        let Some(hash) = bound else {
             self.events.insert(format!("absent:{}", cell.name));
             return Err(Stop::Code(Code::Absent));
         };
@@ -604,6 +605,37 @@ impl<S: Store + ?Sized> World for Run<'_, S> {
                 Err(Stop::Code(Code::Absent))
             }
         }
+    }
+}
+
+impl<S: Store + ?Sized> World for Run<'_, S> {
+    type Error = RunError;
+
+    fn function(&mut self, name: &str, at: Option<&str>) -> Result<Option<Binding>, RunError> {
+        let at = at.map_or_else(|| self.asof.clone(), str::to_string);
+        let Some((hash, start)) = binding_of(self.store, self.overlay, name, &at).map_err(RunError)? else {
+            return Ok(None);
+        };
+        let b = self.built(name, &hash)?;
+        Ok(Some(Binding { function: b.function.clone(), start }))
+    }
+
+    fn read(&mut self, cell: &CellKey, at: Option<&str>) -> Result<Option<Version>, Stop<RunError>> {
+        let t = at.map_or_else(|| self.asof.clone(), str::to_string);
+        self.read_as(cell, None, t)
+    }
+
+    fn function_by_hash(&mut self, fn_hash: &str) -> Result<Option<Arc<Function>>, RunError> {
+        if let Some(b) = self.built.get(fn_hash) {
+            return Ok(Some(b.function.clone()));
+        }
+        let v = descriptor_value(self.store, self.overlay, fn_hash).map_err(RunError)?;
+        Ok(Some(Arc::new(Function::from_value(&v).map_err(|e| RunError(e.to_string()))?)))
+    }
+
+    fn read_pinned(&mut self, fn_hash: &str, cell: &CellKey) -> Result<Option<Version>, Stop<RunError>> {
+        let t = self.asof.clone();
+        self.read_as(cell, Some(fn_hash), t)
     }
 
     fn members(&mut self, slice: &SliceKey) -> Result<Vec<(Args, Version)>, Stop<RunError>> {
