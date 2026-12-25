@@ -470,8 +470,9 @@ dependencies = [
 
 [[package]]
 name = "datumesh-engine"
-version = "0.8.1"
-source = "git+https://github.com/datumesh-com/datumesh-engine?rev=ea69eccb12414581c07e20ac12f7737fcfdefa2d#ea69eccb12414581c07e20ac12f7737fcfdefa2d"
+version = "0.8.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8871a1e47739c6673a4b00da5ae5bed14d6812deafa7dc206c793b18faf6ddfe"
 dependencies = [
  "datumesh-core 0.4.0",
  "datumesh-store",
@@ -492,7 +493,7 @@ dependencies = [
 
 [[package]]
 name = "datumesh-http"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "arrow-array",
  "arrow-ipc",
@@ -523,8 +524,9 @@ dependencies = [
 
 [[package]]
 name = "datumesh-store"
-version = "0.8.2"
-source = "git+https://github.com/datumesh-com/datumesh-store?rev=9a267263d92d8d1d788fb3cbd7c958258df22358#9a267263d92d8d1d788fb3cbd7c958258df22358"
+version = "0.8.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "74fb7f59b6bbab488e39fa2c78214bdba519e7362488142bda64c643bb997823"
 dependencies = [
  "datumesh-core 0.4.0",
  "postgres",
