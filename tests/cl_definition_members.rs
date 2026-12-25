@@ -68,7 +68,6 @@ fn an_unknown_member_of_an_inline_method_is_refused_by_name() {
     let c = shop("solo");
     for (method, member) in [
         (json!({"formula": "1", "signature": day_sig(), "aplies_from": "2026-01-03"}), "aplies_from"),
-        (json!({"stored": day_sig(), "note": "x"}), "note"),
         (json!({"fn": "abc"}), "fn"),
     ] {
         let line = class_line(&c, None, json!({"m": method}));
@@ -80,6 +79,19 @@ fn an_unknown_member_of_an_inline_method_is_refused_by_name() {
             "the known members: {why}"
         );
     }
+}
+
+/// A member that is not read and is no slip of a known one (`note`) is a WARNING, once for each name; the method is published.
+#[test]
+fn an_unread_member_of_an_inline_method_is_a_warning() {
+    let lite = Lite::new("cl-dm-inline-warn");
+    let c = shop("solo");
+    let line =
+        class_line(&c, None, json!({"m": {"stored": day_sig(), "note": "x"}, "n": {"stored": day_sig(), "note": "y"}}));
+    let p = publish(&lite, "w.jsonl", &[line], BASE_T).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(p.warnings.len(), 1, "{:?}", p.warnings);
+    assert!(p.warnings[0].contains("2 inline methods have the member note, which is not read"), "{:?}", p.warnings);
+    assert!(p.warnings[0].contains("the first: line 1"), "{:?}", p.warnings);
 }
 
 /// A misspelt member of the descriptor itself is E_SCHEMA.
@@ -172,12 +184,21 @@ fn an_unknown_member_of_a_line_is_refused_with_the_line_and_the_known_members() 
             &["class", "descriptor", "bound"],
             true,
         ),
-        (with_member(&good_fn, "note", json!("x")), "note", &["function", "signature", "bound"], false),
-        (with_member(&formula, "tests", json!([])), "tests", &["formula", "source", "signature", "bound"], false),
         (
             with_member(&formula, "applies_from", json!("2026-01-03")),
             "applies_from",
             &["formula", "source", "signature", "bound"],
+            false,
+        ),
+        // what is defined elsewhere, said where it is not read: `source` on a function line
+        (
+            with_member(
+                &good_fn,
+                "source",
+                json!({"name": "example", "url": "https://example.org/d", "retrieved": "2026-01-01T00:00:00.000000Z"}),
+            ),
+            "source",
+            &["function", "signature", "bound"],
             false,
         ),
     ];
@@ -199,6 +220,42 @@ fn an_unknown_member_of_a_line_is_refused_with_the_line_and_the_known_members() 
         assert_eq!(e.detail.contains("did you mean bound?"), guess, "{member}: {}", e.detail);
         assert_eq!(snapshot(&lite), before, "nothing is written: {member}");
     }
+}
+
+/// Not read and no slip of a known member: a WARNING, once for each name: `note` on a function line, `tests` on a formula line,
+/// and `description` on each of the three kinds (`description` on a class line too, though close to `descriptor`). A name on
+/// lines of more than one kind: "3 places have the member note, ...".
+#[test]
+fn other_unread_members_of_lines_are_warnings() {
+    let lite = Lite::new("cl-dm-line-warn");
+    let f = format!("{HOST}/f");
+    let g = format!("{HOST}/g");
+    let c = shop("solo");
+    let lines = vec![
+        with_member(&common::pub031::function_line(&f, &num_sig(), None), "description", json!("d")),
+        with_member(&formula_line(&g, &format!("{f}(x: x)"), &num_sig()), "description", json!("d")),
+        with_member(&class_line(&c, None, json!({"m": {"stored": day_sig()}})), "description", json!("d")),
+    ];
+    let p = publish(&lite, "d.jsonl", &lines, BASE_T).unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        p.warnings.iter().any(|w| w.contains("3 places have the member description, which is not read")),
+        "{:?}",
+        p.warnings
+    );
+    let lite = Lite::new("cl-dm-line-warn2");
+    let lines = vec![
+        with_member(&common::pub031::function_line(&f, &num_sig(), None), "note", json!("x")),
+        with_member(&formula_line(&g, &format!("{f}(x: x)"), &num_sig()), "tests", json!([])),
+    ];
+    let p = publish(&lite, "n.jsonl", &lines, BASE_T).unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        p.warnings
+            .iter()
+            .any(|w| w.contains("1 function line has the member note, which is not read (the first: line 1)")),
+        "{:?}",
+        p.warnings
+    );
+    assert!(p.warnings.iter().any(|w| w.contains("1 formula line has the member tests")), "{:?}", p.warnings);
 }
 
 /// Never refused, but told: 3 cell lines with `recorded_on` (the first on line 5) and 1 with `valid` publish as before, and
@@ -264,7 +321,7 @@ fn a_source_a_withdrawal_and_a_close_are_known_and_give_no_warning() {
     let sourced = with_member(
         &cell,
         "source",
-        json!({"name": "example", "url": "https://example.org/data", "retrieved": "2026-11-15T11:59:57.000000Z"}),
+        json!({"name": "example.org", "url": "https://example.org/data", "retrieved": "2026-11-15T11:59:57.000000Z"}),
     );
     let p = publish(&lite, "src.jsonl", &[common::pub031::function_line(&f, &sg, None), sourced], BASE_T)
         .unwrap_or_else(|e| panic!("a cell with a source: {e}"));

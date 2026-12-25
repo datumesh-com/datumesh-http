@@ -34,12 +34,13 @@ Requires the unreleased datumesh-core and datumesh-formula of the class layer.
   answered `E_FORMULA_UNSUPPORTED`. An input that a test gives for the parent's cell answers for it.
 - **A class line's override may say the day it applies from**, `"applies_from"` beside its formula (SPEC 16.3): before that day of the
   books the parent's method answers. It is written into the body; the answers and the descriptor have no new member.
-- **A class, function or formula line with a member it does not have is refused** (`publish::check_definition_line`), with the line, the
-  member and the known ones; it was ignored, so a misspelt `bound` began a binding at once. Words about a function go in a `catalog` line.
-- **A cell line's member that is not read is told, never refused**: one entry of `Published::warnings` for each name, with how many lines
-  have it and the first (`publish::UnreadMembers`); `publish-stored` prints it on standard error.
-- **A class line's inline method with a member it does not have is refused**, naming it. Until 0.7.1 the member was ignored: a file with
-  one is accepted no longer. `applies_from` in a class without a parent, or on a method the parent does not have, says so.
+- **A member of a line that is not read is told** (`publish::UnreadMembers`): one entry of `Published::warnings` for each name, with how
+  many places have it and the first; `publish-stored` prints it on standard error. It was ignored without a word.
+- **A slip in a definition is refused.** On a class, function or formula line, and in a class line's inline method, a member that is a
+  slip of a known one (`bonud`: did you mean `bound`?), or that says what is defined where it is not read (`applies_from` on a formula
+  line, `source` on a function line), is refused with the line, the member and the known ones. Until 0.7.1 it was ignored, so a
+  misspelt `bound` began a binding at once: a file with one is accepted no longer.
+- **`applies_from` in a class without a parent, or on a method the parent does not have, says so.**
 - **`describe` of a class** carries `linked_from`: the keys typed to it and the methods that return it, of the classes bound here
   now. It is kept in memory and follows the store's change marker, so a class bound by another process is seen at the next
   request; a request that finds nothing moved makes two short reads. Needs the unreleased datumesh-store with
