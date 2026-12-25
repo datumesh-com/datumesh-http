@@ -8,6 +8,10 @@ Requires the unreleased datumesh-core and datumesh-formula of the class layer.
   `super` calls read, and binds them with the class in one transaction. This holds for methods given by hash too; one that reads
   `super` as the parent has it, where the class sees it otherwise, is refused (`E_CLASS_METHOD`).
 - **The public tests rule** asks no tests of a rebuilt method, whose text is its parent's; the tests a file gives it must pass.
+- **`describe` of a class** carries `linked_from`: the keys typed to it and the methods that return it, of the classes bound here
+  now. It is kept in memory and follows the store's change marker, so a class bound by another process is seen at the next
+  request; a request that finds nothing moved makes two short reads. Needs the unreleased datumesh-store with
+  `Store::class_bindings_from`.
 - **`describe` of a class** carries `rebuilt_from`, read off the stored descriptors.
 
 ## Unreleased: a slice of a computed method

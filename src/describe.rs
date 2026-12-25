@@ -468,6 +468,14 @@ impl Inner {
             ("methods".into(), Value::Object(methods)),
             ("publisher".into(), Value::String(publisher_of(name).into())),
         ];
+        // What points at the class (16.8), of the classes bound here now.
+        let linked = match self.linked_from(name, &self.now()) {
+            Ok(l) => l,
+            Err(code) => return envelope::error_reply(code),
+        };
+        if !linked.is_empty() {
+            doc.push(("linked_from".into(), Value::Array(linked)));
+        }
         // The methods whose bodies are the parent's, rebuilt for the class (16.3, 16.8): read off the stored
         // descriptors, so nothing is kept of what define did.
         let callees = crate::publish::Callers::of_store(&*self.store);

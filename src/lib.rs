@@ -167,6 +167,7 @@ mod jobs;
 pub mod keydoc;
 mod keynames;
 mod limit;
+mod links;
 pub mod listing;
 mod manifest_route;
 mod marks;

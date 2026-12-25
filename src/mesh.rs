@@ -217,6 +217,7 @@ impl MeshBuilder {
             follow: Arc::new(crate::follow::Follow::default()),
             slice_bodies: Mutex::new(crate::slice::BodyCache::default()),
             known: Mutex::new(crate::describe::Index::default()),
+            links: Mutex::new(crate::links::Links::default()),
             started: Instant::now(),
             config,
         };
@@ -477,6 +478,8 @@ pub(crate) struct Inner {
     pub(crate) slice_bodies: Mutex<crate::slice::BodyCache>,
     /// The index of the objects the mesh knows (describe, short ids).
     pub(crate) known: Mutex<crate::describe::Index>,
+    /// What points at each class (`linked_from`, 16.8).
+    pub(crate) links: Mutex<crate::links::Links>,
     pub(crate) started: Instant,
     /// The generic words `find` never matches values by (CONTRACT-build2-part2-read R3).
     pub(crate) generic: RwLock<Arc<HashSet<String>>>,
