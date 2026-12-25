@@ -1303,6 +1303,11 @@ pub(crate) fn interval(inner: &Inner, function: &str, query: &str, inm: Option<&
     let Ok(mut members) = store.slice_page(&slice, &now, None, inner.config.slice_max + 1) else {
         return interval_error(503, "error", Some("E_EVAL_UNAVAILABLE"), "no-store");
     };
+    // A stored value of another type than its function's (8.1, recorded before that rule) is not served.
+    let ty = inner.descriptor(&b.fn_hash).map(|d| d.signature.returns.ty);
+    if ty.is_ok_and(|ty| members.iter().any(|m| m.value.ty() != ty)) {
+        return interval_error(500, "error", Some("E_RETURN_TYPE"), "no-store");
+    }
     if members.is_empty() && !keys.is_empty() {
         // An empty answer only (0.6.3): a key value no member has at any date answers 404 `E_KEY_NOT_HELD`, every form.
         let one = |k: &str, x: &str| {
