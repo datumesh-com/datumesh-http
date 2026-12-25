@@ -535,6 +535,7 @@ pub fn datumesh_http::envelope::Reply::fmt(&self, &mut core::fmt::Formatter<'_>)
 impl core::marker::StructuralPartialEq for datumesh_http::envelope::Reply
 pub const datumesh_http::envelope::BAD_REQUEST_CODES: &[datumesh_core::error::ErrorCode]
 pub const datumesh_http::envelope::CALL_CODES: &[datumesh_core::error::ErrorCode]
+pub const datumesh_http::envelope::TYPE_CODES: &[datumesh_core::error::ErrorCode]
 pub const datumesh_http::envelope::JSON: &str
 pub fn datumesh_http::envelope::answer_reply(&datumesh_core::answer::Answer, datumesh_http::envelope::Cache) -> datumesh_http::envelope::Reply
 pub fn datumesh_http::envelope::bad_request(datumesh_core::error::ErrorCode) -> alloc::vec::Vec<u8>
