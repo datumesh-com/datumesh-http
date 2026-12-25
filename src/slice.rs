@@ -36,24 +36,26 @@ pub const ARROW: &str = "application/vnd.apache.arrow.stream";
 /// The media type of the CSV form of a slice (RFC 4180, UTF-8).
 pub(crate) const CSV: &str = "text/csv; charset=utf-8";
 
-/// The most bytes of whole-slice bodies the cache holds (CONTRACT-0.5.1 H1: 64 MB). A body larger than this is not cached.
-pub(crate) const BODY_CACHE_BYTES: usize = 64 << 20;
-
 /// What a cached body answers to: the form, the slice (its canonical JSON, which names the function hash and the
 /// arguments), the instant (explicit and in the past), and the `limit=` and `after=` the request named.
 type BodyKey = (String, Vec<u8>, String, Option<usize>, Option<String>);
 
 /// The encoded bodies of whole-slice answers (CSV and Arrow) at an explicit past `asof`: such an answer is immutable (no
 /// later write has a tx at or before that instant), so the encoded bytes are kept, least recently used first out, bounded
-/// by [`BODY_CACHE_BYTES`] in all. JSON pages and latest answers are not cached.
-#[derive(Default)]
+/// by `most` in all (a quarter of `DATUMESH_KEPT_MB`: 64 MB by default, CONTRACT-0.5.1 H1; a body larger than this is not
+/// cached). JSON pages and latest answers are not cached.
 pub(crate) struct BodyCache {
     /// Each entry: the key, the body, its media type and the `next` link of its page (H2).
     entries: VecDeque<(BodyKey, Bytes, &'static str, Option<String>)>,
     bytes: usize,
+    most: usize,
 }
 
 impl BodyCache {
+    pub(crate) fn new(most: usize) -> BodyCache {
+        BodyCache { entries: VecDeque::new(), bytes: 0, most }
+    }
+
     /// Forgets every body (another process wrote: see `follow`).
     pub(crate) fn clear(&mut self) {
         self.entries.clear();
@@ -69,7 +71,7 @@ impl BodyCache {
     }
 
     fn put(&mut self, key: BodyKey, body: &Bytes, content_type: &'static str, next: Option<String>) {
-        if body.len() > BODY_CACHE_BYTES {
+        if body.len() > self.most {
             return;
         }
         if let Some(i) = self.entries.iter().position(|(k, _, _, _)| *k == key) {
@@ -77,7 +79,7 @@ impl BodyCache {
                 self.bytes -= old.1.len();
             }
         }
-        while self.bytes + body.len() > BODY_CACHE_BYTES {
+        while self.bytes + body.len() > self.most {
             match self.entries.pop_front() {
                 Some(old) => self.bytes -= old.1.len(),
                 None => break,
