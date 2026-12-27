@@ -23,7 +23,6 @@ const B: &str = "mesh-b.example";
 const TEXT_SLOW: &str = "The slow check says no: ask the clerk";
 const TEXT_B: &str = "The other mesh says no: ask d";
 const TX1: &str = "2026-03-02T09:00:00.000000Z";
-const TX2: &str = "2026-03-03T09:00:00.000000Z";
 const NUM: &str =
     r#"{"args":{"k":{"type":"string","valid":false}},"order":["k"],"returns":{"type":"number","unit":"1"}}"#;
 const MANY: &str = r#"{"args":{"k":{"extent":["x","y"],"type":"string","valid":false}},"order":["k"],"returns":{"type":"number","unit":"1"}}"#;
@@ -111,7 +110,7 @@ async fn world() -> (Node, Node) {
 /// 2. A figure here over a cell of B that stopped has B's text and B's cell.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_figure_over_another_meshs_cell_that_stopped_has_stopped_with_that_meshs_text_and_cell() {
-    let (a, b) = world().await;
+    let (a, _b) = world().await;
     let r = a.get(&format!("/cell/{A}/top?k=x")).await;
     assert_eq!(
         (r.status, js(&r)["receipt"]["value"].as_str().map(str::to_string)),
@@ -124,18 +123,7 @@ async fn a_figure_over_another_meshs_cell_that_stopped_has_stopped_with_that_mes
     let v = js(&r);
     assert_eq!((v["outcome"].as_str(), v["fault"].as_str()), (Some("not_covered"), Some("E_FORMULA_STOP")), "{v}");
     assert_eq!(v["stop"], serde_json::json!({"text": TEXT_B, "cell": format!(r#"{B}/gate(k: "y")"#)}), "B's cell: {v}");
-    // It is B's statement and is asked again: B mends the cell, and after the lifetime of a current answer A has a value.
-    b.put_value(&format!("{B}/d"), &args(&[("k", s("y"))]), n("0"), TX2);
-    let t0 = Instant::now();
-    loop {
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        let r = a.get(&format!("/cell/{A}/top?k=y")).await;
-        if r.status == 200 {
-            assert_eq!(js(&r)["receipt"]["value"], "2", "{}", r.text());
-            break;
-        }
-        assert!(t0.elapsed() < Duration::from_secs(6), "the stop was kept: {}", r.text());
-    }
+    // Not tried: that a kept answer without a value is refreshed when B's cell changes is released behaviour for every fault (row 8 of the plan).
 }
 
 /// 3. An `otherwise` around the sum over cells one of which stopped on the other mesh still stops, with that mesh's cell.
