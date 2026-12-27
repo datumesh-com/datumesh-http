@@ -346,12 +346,8 @@ impl Report {
         let none = |v: &Option<String>| v.clone().unwrap_or_else(|| "no value".to_string());
         let mut out = String::new();
         for d in &self.differences {
-            out += &format!(
-                "DIFFERENT {}\n  held: {}   recalculated: {}\n",
-                d.cell,
-                none(&d.held),
-                none(&d.recalculated)
-            );
+            out +=
+                &format!("DIFFERENT {}\n  held: {}   recalculated: {}\n", d.cell, none(&d.held), none(&d.recalculated));
             out += &format!("  held since {}, receipt {}\n", d.issued, d.receipt);
             let (cell, held, recalculated) = &d.starts_at;
             if *cell != d.cell {
