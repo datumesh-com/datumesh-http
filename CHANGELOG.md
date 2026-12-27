@@ -7,15 +7,6 @@
   writes nothing and asks no other mesh. Exit 0, 1 (a figure differs) or 2 (not done). The module `check_figures` is the same for
   datumesh-local. Needs datumesh-store's `held_figures` and datumesh-engine's `check_figures`.
 
-## Unreleased: the cells of other meshes behind an answer
-
-- **Fixed: a figure whose way had moved to another mesh's cell stayed old.** Before an answer is given, the cells of other meshes
-  it rests on are fetched again when their time has passed. Which they are was read from the receipt, and a receipt says what a
-  value was first worked out from: with `if a then b else c`, where `a` changed and `c` (another mesh's) equalled `b`, the receipt
-  was kept and `c` was never asked for again. Now what the figure reads today counts. Asked of the engine only when an input the
-  receipt cites has another value now; what was found is kept until something under the answer is written. Needs the engine's repair
-  of kept figures as well.
-
 ## Unreleased: several figures under one change
 
 - **`MeshBuilder::keep_at_limit`** (provisional), off by default: what a question had finished when it stopped at its limit is kept.
@@ -111,6 +102,28 @@ Requires the unreleased datumesh-core and datumesh-formula of the class layer.
 - The page is written with core's type (`SlicePage::with_omitted`, unreleased datumesh-core), and this library's client reads it.
 - **Clients released so far** refuse a page with a member they do not know (5.5), so a page with `omitted` is `E_ENVELOPE`
   to them, never a list silently short; a page that left nothing out reads as before. Recorded slices are unchanged.
+
+## 0.7.2 (2026-12-25)
+
+Requires datumesh-store 0.8.3 and datumesh-engine 0.8.2. **Dump the database, then run `datumesh-mesh migrate` before
+this version serves** (or start it with `DATUMESH_MIGRATE=1`): store migration 23 on PostgreSQL, 19 on SQLite, one column with a default,
+no table is rewritten. Without it every read of a computed cell fails. **Going back needs the dump:** `migrate` of 0.7.1 and earlier
+refuses the database afterwards (`the database has migration 23, which this version does not know`).
+
+- **Fixed: an old figure could be given as today's**, in 0.6.5, 0.7.0 and 0.7.1 (in 0.6.0 to 0.6.4 the first way does not occur; the
+  second was not tried there). Two ways into it:
+  - A formula that chooses (`if a then b else c`) went over to its other input while both were equal, someone asked, and that input
+    changed later. The figure, and every figure above it, stayed at the old value.
+  - A formula fell back (`otherwise(x, y)`) because `x` could not be worked out yet. Once it could, the figures two or more steps
+    above (in 0.6.5 and 0.7.0: one or more) stayed at the fallback.
+- **What a mesh already holds is proved once more**: each held figure is checked against its inputs at its first read after the start, and
+  evaluated again only if one of them changed. Until then reads of computed cells cost more, once each. Receipts are not changed; a
+  figure that was wrong gets a new version, and the old one stays in its history.
+- **Fixed: a figure whose way had moved to another mesh's cell stayed old.** Before an answer is given, the cells of other meshes
+  it rests on are fetched again when their time has passed. Which they are was read from the receipt, and a receipt says what a
+  value was first worked out from: with `if a then b else c`, where `a` changed and `c` (another mesh's) equalled `b`, the receipt
+  was kept and `c` was never asked for again. Now what the figure reads today counts. Asked of the engine only when an input the
+  receipt cites has another value now; what was found is kept until something under the answer is written.
 
 ## 0.7.1 (2026-12-22)
 

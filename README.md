@@ -6,7 +6,7 @@ The [Datumesh](https://datumesh.com) engine behind HTTPS ([spec-0.5.0](https://g
 
 ```toml
 [dependencies]
-datumesh-http = "0.7.1"
+datumesh-http = "0.7.2"
 datumesh-store = "0.8.0"
 datumesh-core = { version = "0.4.0", features = ["sign"] }
 ```
