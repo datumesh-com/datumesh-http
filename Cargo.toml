@@ -81,7 +81,7 @@ all-features = true
 
 # THIS BRANCH ONLY, never in a release: the joined branches of the libraries, until they are on crates.io.
 [patch.crates-io]
-datumesh-core = { git = "https://github.com/datumesh-com/datumesh-core", rev = "82c8f76fb162ead7e9b34e6ef4cee4061e037432" }
-datumesh-store = { git = "https://github.com/datumesh-com/datumesh-store", rev = "c42de1f5ab5158557b1c9fbcab0913ad89e66ed8" }
-datumesh-engine = { git = "https://github.com/datumesh-com/datumesh-engine", rev = "8865f57cb86fb24941874fb0c3f8902e80730d24" }
-datumesh-formula = { git = "https://github.com/datumesh-com/datumesh-formula", rev = "d7950a7c92b7117187b85bbe91434d1a8a860b66" }
+datumesh-core = { git = "https://github.com/datumesh-com/datumesh-core", rev = "c567bd74861c96a9a2fd011efb873ce945b69384" }
+datumesh-store = { git = "https://github.com/datumesh-com/datumesh-store", rev = "61a04b5303d6d13f82b0294a7106ed1787039b8b" }
+datumesh-engine = { git = "https://github.com/datumesh-com/datumesh-engine", rev = "691b4886c88a7566b22083e7bda531ed4c65e763" }
+datumesh-formula = { git = "https://github.com/datumesh-com/datumesh-formula", rev = "aed3b67ab7b9c626244e97fc9ce9f46498523bdf" }
