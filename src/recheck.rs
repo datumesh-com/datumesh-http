@@ -1,7 +1,7 @@
-//! `check-figures`: whether the figures a store holds are what its recorded cells give (`datumesh-mesh check-figures`, and
+//! `recheck`: whether the figures a store holds are what its recorded cells give (`datumesh-mesh recheck`, and
 //! datumesh-local's command). Provisional.
 //!
-//! The work on each figure is the engine's ([`Engine::check_figures`]): once as a new process would answer it, once worked out
+//! The work on each figure is the engine's ([`Engine::recheck`]): once as a new process would answer it, once worked out
 //! anew with nothing held read. Here the held figures are listed, a sample is drawn that leans to the shapes in which such
 //! faults have been found, and what was found is told. Nothing is written.
 
@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use datumesh_core::json::{self, Value};
 use datumesh_core::{format_uri, Cell, CellRef, ErrorCode, FunctionDescriptor, Receipt, Scalar};
-use datumesh_engine::{CheckedFigure, Engine, EngineError, Outcome};
+use datumesh_engine::{Engine, EngineError, Outcome, Rechecked};
 use datumesh_store::Store;
 
 /// The figures looked at when no number is given.
@@ -47,9 +47,9 @@ pub struct Difference {
     /// What it would answer today, `None` without a value.
     pub held: Option<String>,
     /// What the recorded cells give, `None` without a value.
-    pub anew: Option<String>,
-    /// The lowest figure that differs, with its two answers: itself when none below does.
-    pub lowest: (String, Option<String>, Option<String>),
+    pub recalculated: Option<String>,
+    /// The figure where the difference starts (`starts_at`), with its two answers: itself when none below it differs.
+    pub starts_at: (String, Option<String>, Option<String>),
 }
 
 /// What a check found.
@@ -190,7 +190,7 @@ pub fn check(
         }
     }
     // One checker for all: what one figure has worked out the next ones read, so a long chain is worked out once.
-    let mut checker = engine.figure_checker(None).map_err(|e| e.to_string())?;
+    let mut checker = engine.rechecker(None).map_err(|e| e.to_string())?;
     for receipt in chosen {
         if options.time.is_some_and(|t| began.elapsed() >= t) {
             break;
@@ -201,14 +201,14 @@ pub fn check(
         if let Some(why) = why_not(&c) {
             report.not_comparable.push((call(&c.cell), why));
         } else if c.differs() {
-            let lowest = c.lowest.as_deref().unwrap_or(&c);
+            let starts_at = c.starts_at.as_deref().unwrap_or(&c);
             report.differences.push(Difference {
                 cell: call(&c.cell),
                 receipt,
                 issued,
                 held: value(&c.today),
-                anew: value(&c.anew),
-                lowest: (call(&lowest.cell), value(&lowest.today), value(&lowest.anew)),
+                recalculated: value(&c.recalculated),
+                starts_at: (call(&starts_at.cell), value(&starts_at.today), value(&starts_at.recalculated)),
             });
         } else {
             report.equal += 1;
@@ -248,12 +248,12 @@ fn value(o: &Outcome) -> Option<String> {
 }
 
 /// Why the two answers of a figure are not compared, when they are not.
-fn why_not(c: &CheckedFigure) -> Option<&'static str> {
+fn why_not(c: &Rechecked) -> Option<&'static str> {
     let refused = |o: &Outcome| match o {
         Outcome::Refused(e) => Some(reason(e)),
         _ => None,
     };
-    refused(&c.anew).or_else(|| refused(&c.today)).or(c.own_asof.then_some("own_asof"))
+    refused(&c.recalculated).or_else(|| refused(&c.today)).or(c.own_asof.then_some("own_asof"))
 }
 
 fn reason(e: &EngineError) -> &'static str {
@@ -314,14 +314,17 @@ impl Report {
     /// As one JSON object.
     pub fn to_value(&self) -> Value {
         let differences = self.differences.iter().map(|d| {
-            let (cell, held, anew) = &d.lowest;
+            let (cell, held, recalculated) = &d.starts_at;
             object(vec![
-                ("anew", maybe(&d.anew)),
                 ("cell", text(&d.cell)),
                 ("held", maybe(&d.held)),
                 ("issued", text(&d.issued)),
-                ("lowest", object(vec![("anew", maybe(anew)), ("cell", text(cell)), ("held", maybe(held))])),
                 ("receipt", text(&d.receipt)),
+                ("recalculated", maybe(&d.recalculated)),
+                (
+                    "starts_at",
+                    object(vec![("cell", text(cell)), ("held", maybe(held)), ("recalculated", maybe(recalculated))]),
+                ),
             ])
         });
         let others = self.not_comparable.iter().map(|(c, why)| object(vec![("cell", text(c)), ("why", text(why))]));
@@ -343,11 +346,16 @@ impl Report {
         let none = |v: &Option<String>| v.clone().unwrap_or_else(|| "no value".to_string());
         let mut out = String::new();
         for d in &self.differences {
-            out += &format!("DIFFERENT {}\n  held: {}   worked out anew: {}\n", d.cell, none(&d.held), none(&d.anew));
+            out += &format!(
+                "DIFFERENT {}\n  held: {}   recalculated: {}\n",
+                d.cell,
+                none(&d.held),
+                none(&d.recalculated)
+            );
             out += &format!("  held since {}, receipt {}\n", d.issued, d.receipt);
-            let (cell, held, anew) = &d.lowest;
+            let (cell, held, recalculated) = &d.starts_at;
             if *cell != d.cell {
-                out += &format!("  begins at {cell}: held {}, anew {}\n", none(held), none(anew));
+                out += &format!("  begins at {cell}: held {}, recalculated {}\n", none(held), none(recalculated));
             }
         }
         out += &format!(

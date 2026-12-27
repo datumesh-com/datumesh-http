@@ -153,7 +153,7 @@ impl std::fmt::Debug for Published {
     }
 }
 
-/// The lists of objects (SPEC 16.1, `extent.from`) that the class `name`, bound to `class` in place of the class with
+/// The lists of objects (SPEC 16.1, `extent.objects_from`) that the class `name`, bound to `class` in place of the class with
 /// hash `old`, has lost: for each method of the list whose function is another than before, a warning when the function
 /// before has cells with a value and the new one has none. The objects are the cells of the function the class names,
 /// so every sum over them is over none until its cells are recorded again. Two short reads a method, of the store as it
@@ -167,7 +167,7 @@ pub fn list_warnings<S: Store + ?Sized>(
     let callers = Callers::of_store(store);
     let mut out = Vec::new();
     let Some(before) = callers.class_descriptor(old)? else { return Ok(out) };
-    for m in class.extent.iter().flat_map(|e| &e.from) {
+    for m in class.extent.iter().flat_map(|e| &e.objects_from) {
         let (Some(was), Some(is)) = (before.methods.get(m), class.methods.get(m)) else { continue };
         if was == is {
             continue;

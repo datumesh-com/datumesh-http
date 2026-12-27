@@ -30,15 +30,15 @@ pub fn barrier_timeout_of(v: Option<String>) -> Result<Duration, ConfigError> {
         },
     }
 }
-/// The default of `DATUMESH_KEPT_MB`: the megabytes of answers and lists the engine keeps between requests.
-pub const DEFAULT_KEPT_MB: usize = 256;
+/// The default of `DATUMESH_CACHE_MB`: the megabytes of answers and lists the engine keeps between requests.
+pub const DEFAULT_CACHE_MB: usize = 256;
 
-/// `DATUMESH_KEPT_MB`: a whole number of megabytes (1 MB = 1,048,576 bytes), 0 keeping nothing (default 256).
-pub fn kept_mb_of(v: Option<String>) -> Result<usize, ConfigError> {
+/// `DATUMESH_CACHE_MB`: a whole number of megabytes (1 MB = 1,048,576 bytes), 0 keeping nothing (default 256).
+pub fn cache_mb_of(v: Option<String>) -> Result<usize, ConfigError> {
     match v {
-        None => Ok(DEFAULT_KEPT_MB),
+        None => Ok(DEFAULT_CACHE_MB),
         Some(v) => v.parse::<usize>().ok().filter(|n| n.checked_mul(1 << 20).is_some()).ok_or_else(|| {
-            ConfigError::new("DATUMESH_KEPT_MB", format!("not a whole number of megabytes (0 keeps nothing): {v}"))
+            ConfigError::new("DATUMESH_CACHE_MB", format!("not a whole number of megabytes (0 keeps nothing): {v}"))
         }),
     }
 }

@@ -42,7 +42,7 @@ type BodyKey = (String, Vec<u8>, String, Option<usize>, Option<String>);
 
 /// The encoded bodies of whole-slice answers (CSV and Arrow) at an explicit past `asof`: such an answer is immutable (no
 /// later write has a tx at or before that instant), so the encoded bytes are kept, least recently used first out, bounded
-/// by `most` in all (a quarter of `DATUMESH_KEPT_MB`: 64 MB by default, CONTRACT-0.5.1 H1; a body larger than this is not
+/// by `most` in all (a quarter of `DATUMESH_CACHE_MB`: 64 MB by default, CONTRACT-0.5.1 H1; a body larger than this is not
 /// cached). JSON pages and latest answers are not cached.
 pub(crate) struct BodyCache {
     /// Each entry: the key, the body, its media type and the `next` link of its page (H2).

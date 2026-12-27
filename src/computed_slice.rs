@@ -1,15 +1,15 @@
 //! A slice of a computed method (a formula, or any function whose `lang` is not `stored`): the ids its definition lists
-//! (`extent`, SPEC 15.13 "Extents"), or for the keys of a class that lists its objects (`extent.from`, 16.1) the objects
+//! (`extent`, SPEC 15.13 "Extents"), or for the keys of a class that lists its objects (`extent.objects_from`, 16.1) the objects
 //! it has as of the instant ([`crate::objects`]), in key order, each answered as its own question, as `/cell` answers it:
 //! its own fuel, its own receipt, its own trust (5.6; the page claims nothing about a total).
 //!
-//! **A member without a value does not appear, and the answer says so.** `omitted` is `{"count", "reasons"}` (a name of
+//! **A member without a value does not appear, and the answer says so.** `left_out` is `{"count", "reasons"}` (a name of
 //! ours, provisional): how many ids gave no member, and how many for each fault, error code or outcome. It counts **this
 //! page**: the ids after the page before it and up to where this page's `next` goes on (to the end of the list when there
 //! is no `next`), so the counts of a walk add up to the whole list's. It is absent when none was left out. (datumesh-local's
-//! `get` evaluates the whole list for its summary, and its `omitted` counts the whole list.) CSV carries it as the headers
-//! `x-datumesh-omitted` (the count) and `x-datumesh-omitted-reasons`, Arrow as the schema metadata `omitted` and
-//! `omitted_reasons`.
+//! `get` evaluates the whole list for its summary, and its `left_out` counts the whole list.) CSV carries it as the headers
+//! `x-datumesh-left-out` (the count) and `x-datumesh-left-out-reasons`, Arrow as the schema metadata `left_out` and
+//! `left_out_reasons`.
 //!
 //! **What a page costs.** Over an `extent`: nothing is read for the ids. Over a class's objects: the class as bound at the
 //! instant (its binding, its descriptor and its parents'), then for each method the class lists, one page of the store's
@@ -23,7 +23,7 @@
 //! charged to another; the page's own bound is time. After the budget ([`crate::Config::budget`]) the page takes no further
 //! member; it only looks whether one follows, for at most [`LOOK_AHEAD`] ids and [`GRACE`], and an id begun is finished: the
 //! budget, the grace and one question. The page then ends with the members done and a `next`; the ids not reached are the
-//! next page's, never `omitted`, which is for an id that fails as a request of its own. A
+//! next page's, never `left_out`, which is for an id that fails as a request of its own. A
 //! CSV or Arrow answer with more members after it says so: the `Link` to the next page when a `limit` was named or the
 //! budget cut it, and always `x-datumesh-truncated: true` (Arrow: the metadata `truncated`).
 
@@ -32,7 +32,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use datumesh_core::json::{self, Value};
-use datumesh_core::{Answer, Arg, Args, ErrorCode, Omitted, Receipt, Scalar, Slice, SlicePage};
+use datumesh_core::{Answer, Arg, Args, ErrorCode, LeftOut, Receipt, Scalar, Slice, SlicePage};
 use datumesh_formula::eval::{cmp_scalar, extent_cells, PatternArg, SliceKey};
 
 use crate::call::Target;
@@ -48,7 +48,7 @@ const LOOK_AHEAD: usize = 256;
 /// The time those ids may take together, after the budget.
 const GRACE: Duration = Duration::from_secs(1);
 
-/// The ids that gave no member, by reason: core's [`Omitted`] once there is one.
+/// The ids that gave no member, by reason: core's [`LeftOut`] once there is one.
 type Reasons = BTreeMap<String, u64>;
 
 /// Adds what `from` counted to `to`, and empties it.
@@ -58,13 +58,13 @@ fn move_reasons(to: &mut Reasons, from: &mut Reasons) {
     }
 }
 
-/// `omitted` in the CSV and Arrow forms: the reasons as JSON and as a header's text.
-fn reasons_json(o: &Omitted) -> String {
+/// `left_out` in the CSV and Arrow forms: the reasons as JSON and as a header's text.
+fn reasons_json(o: &LeftOut) -> String {
     let v = Value::Object(o.reasons.iter().map(|(k, n)| (k.clone(), envelope::num(*n))).collect());
     String::from_utf8(v.to_jcs()).unwrap_or_default()
 }
 
-fn reasons_text(o: &Omitted) -> String {
+fn reasons_text(o: &LeftOut) -> String {
     o.reasons.iter().map(|(k, n)| format!("{k}={n}")).collect::<Vec<_>>().join(", ")
 }
 
@@ -205,7 +205,7 @@ impl Member {
 #[derive(Default)]
 struct Walk {
     members: Vec<Member>,
-    omitted: Reasons,
+    left_out: Reasons,
     /// The key a following page goes on after, when there is one.
     next: Option<Vec<Scalar>>,
     /// The budget ended the page, not its size.
@@ -285,7 +285,7 @@ impl Inner {
                         return Ok(w);
                     }
                     w.members.push(*m);
-                    move_reasons(&mut w.omitted, &mut tail);
+                    move_reasons(&mut w.left_out, &mut tail);
                     w.passing |= std::mem::take(&mut tail_passing);
                     last = tried.clone();
                 }
@@ -295,7 +295,7 @@ impl Inner {
                 }
             }
         }
-        move_reasons(&mut w.omitted, &mut tail);
+        move_reasons(&mut w.left_out, &mut tail);
         w.passing |= tail_passing;
         Ok(w)
     }
@@ -350,10 +350,10 @@ impl Inner {
             Err(code) => return envelope::error_reply(code).into(),
         };
         // Never a page that hides what it left out: a reason core does not know fails the answer.
-        let omitted = match (!w.omitted.is_empty()).then(|| Omitted::new(w.omitted)).transpose() {
+        let left_out = match (!w.left_out.is_empty()).then(|| LeftOut::new(w.left_out)).transpose() {
             Ok(o) => o,
             Err(e) => {
-                tracing::warn!(target: "datumesh_http", error = %e, "omitted");
+                tracing::warn!(target: "datumesh_http", error = %e, "left_out");
                 return envelope::error_reply(ErrorCode::EvalUnavailable).into();
             }
         };
@@ -361,7 +361,7 @@ impl Inner {
         // `not_covered`), one that failed may answer at the next try.
         let cache = if w.passing {
             Cache::NoStore
-        } else if target.asof().is_some_and(|x| x <= now) && omitted.is_none() {
+        } else if target.asof().is_some_and(|x| x <= now) && left_out.is_none() {
             Cache::Immutable
         } else {
             Cache::Public(self.config.ttl.latest_max_age.as_secs())
@@ -375,16 +375,16 @@ impl Inner {
             let fn_hash = slice.fn_hash().to_string();
             let members = w.members.into_iter().map(|m| m.answer).collect();
             let mut page = SlicePage::new(slice, members, next);
-            if let Some(o) = omitted {
-                page = page.with_omitted(o);
+            if let Some(o) = left_out {
+                page = page.with_left_out(o);
             }
             return envelope::answer_reply(&envelope::with_fn_hash(Answer::page(page), Some(&fn_hash)), cache).into();
         }
         let more = w.next.is_some();
         let mut headers = Vec::new();
-        if let Some(o) = &omitted {
-            headers.push(("x-datumesh-omitted", o.count.to_string()));
-            headers.push(("x-datumesh-omitted-reasons", reasons_text(o)));
+        if let Some(o) = &left_out {
+            headers.push(("x-datumesh-left-out", o.count.to_string()));
+            headers.push(("x-datumesh-left-out-reasons", reasons_text(o)));
         }
         if more {
             headers.push(("x-datumesh-truncated", "true".to_string()));
@@ -393,9 +393,9 @@ impl Inner {
             (slice::csv_rows(&w.members, Member::row, &open).into_bytes().into(), slice::CSV)
         } else {
             let mut extra = Vec::new();
-            if let Some(o) = &omitted {
-                extra.push(("omitted".to_string(), o.count.to_string()));
-                extra.push(("omitted_reasons".to_string(), reasons_json(o)));
+            if let Some(o) = &left_out {
+                extra.push(("left_out".to_string(), o.count.to_string()));
+                extra.push(("left_out_reasons".to_string(), reasons_json(o)));
             }
             if more {
                 extra.push(("truncated".to_string(), "true".to_string()));
@@ -430,7 +430,7 @@ fn no_list(target: &Target, why: &NoList) -> Reply {
         NoList::NoIds(arg) => format!(
             "{name} is computed, and its definition lists no ids for the argument {arg}: give the argument a value, or \
              define it again with an extent on {arg} (\"extent\": [\"...\"], or {{\"hi\": ..., \"lo\": ...}}), or, \
-             where {arg} is a key of its class, name in the class's extent.from the recorded methods that list its objects"
+             where {arg} is a key of its class, name in the class's extent.objects_from the recorded methods that list its objects"
         ),
         NoList::TooMany => format!(
             "the slice of {name} lists more than {MAX_CELLS} cells by its extent: give one of its open arguments a value"

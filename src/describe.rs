@@ -8,7 +8,7 @@
 //!
 //! Objects are never stored, so the objects the mesh *knows* (the ones an object id or a short id can
 //! name) are the objects of the declared list of each class the mesh has heard of: the stored cells of
-//! the class's `extent.keys` function (or of the methods its `extent.from` names, 16.1; or of its first method in name
+//! the class's `extent.keys` function (or of the methods its `extent.objects_from` names, 16.1; or of its first method in name
 //! order, when it declares neither), read
 //! in pages of [`INDEX_PAGE`] by sort key (`slice_page`, CONTRACT-0.5.1 H1). A class holds at most `DATUMESH_INDEX_CLASS_MAX` objects and the
 //! index at most `DATUMESH_INDEX_MAX`; past a cap the class is cut (its first objects in cell-id order are
@@ -199,7 +199,7 @@ impl Inner {
     }
 
     /// The objects of the class `name` into `objects`, from its declared list: the stored cells of its
-    /// `extent.keys` function, or of the methods its `extent.from` names (16.1), or of its first method in name order
+    /// `extent.keys` function, or of the methods its `extent.objects_from` names (16.1), or of its first method in name order
     /// when it declares none. Read in pages of
     /// [`INDEX_PAGE`] by sort key, so the first objects of a class are the ones kept when it is cut. `base` is the
     /// number of objects already in the build, which count against `index_max` with `objects`. Returns whether
@@ -494,12 +494,12 @@ impl Inner {
         // The methods whose bodies are the parent's, rebuilt for the class (16.3, 16.8): read off the stored
         // descriptors, so nothing is kept of what define did.
         let callees = crate::publish::Callers::of_store(&*self.store);
-        let Ok(rebuilt) = datumesh_formula::definition::rebuilt_from(name, &c.descriptor, &callees) else {
+        let Ok(rebuilt) = datumesh_formula::definition::from_parent(name, &c.descriptor, &callees) else {
             return envelope::error_reply(ErrorCode::InputUnavailable);
         };
         if !rebuilt.is_empty() {
             let from = rebuilt.into_iter().map(|(m, f)| (m, Value::String(f))).collect();
-            doc.push(("rebuilt_from".into(), Value::Object(from)));
+            doc.push(("from_parent".into(), Value::Object(from)));
         }
         let body = self.with_facets(Value::Object(doc).to_jcs(), name, CatalogKind::Class);
         Reply::json(200, body, Cache::Public(self.config.ttl.latest_max_age.as_secs()))

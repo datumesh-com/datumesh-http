@@ -62,7 +62,7 @@ pub struct MeshBuilder {
     fuel: Option<u64>,
     licence: Option<String>,
     memo_capacity: Option<usize>,
-    kept_megabytes: Option<usize>,
+    cache_megabytes: Option<usize>,
     keep_at_limit: bool,
 }
 
@@ -125,13 +125,13 @@ impl MeshBuilder {
     }
 
     /// The megabytes of answers and lists the engine keeps between requests (default 256; the engine's
-    /// `kept_bytes`, 1 MB = 1,048,576 bytes), and by it what the mesh keeps beside the engine: at most half of it more for
+    /// `cache_bytes`, 1 MB = 1,048,576 bytes), and by it what the mesh keeps beside the engine: at most half of it more for
     /// its own caches of answers, and a quarter more for encoded slices. 0 keeps nothing. A larger value makes repeated
     /// requests faster and the mesh use more memory; a smaller one the opposite. No figure changes, but fewer answers can
     /// be served as `stale` when another mesh cannot be reached: a last good answer not kept is not there. A value too large for a `usize` of bytes
     /// is `usize::MAX`, no bound.
-    pub fn kept_megabytes(mut self, mb: usize) -> Self {
-        self.kept_megabytes = Some(mb);
+    pub fn cache_megabytes(mut self, mb: usize) -> Self {
+        self.cache_megabytes = Some(mb);
         self
     }
 
@@ -199,9 +199,9 @@ impl MeshBuilder {
         if let Some(n) = self.memo_capacity {
             b = b.memo_capacity(n);
         }
-        let kept_bytes = self.kept_megabytes.unwrap_or(crate::config::DEFAULT_KEPT_MB).saturating_mul(1 << 20);
-        b = b.kept_bytes(kept_bytes).keep_at_limit(self.keep_at_limit);
-        let shares = Shares::of(kept_bytes);
+        let cache_bytes = self.cache_megabytes.unwrap_or(crate::config::DEFAULT_CACHE_MB).saturating_mul(1 << 20);
+        b = b.cache_bytes(cache_bytes).keep_at_limit(self.keep_at_limit);
+        let shares = Shares::of(cache_bytes);
         let engine = Arc::new(b.build().map_err(BuildError::Engine)?);
         foreign.set_engine(Arc::downgrade(&engine));
         let config = self.config;
@@ -1658,7 +1658,7 @@ impl Mesh {
             fuel: None,
             licence: None,
             memo_capacity: None,
-            kept_megabytes: None,
+            cache_megabytes: None,
             keep_at_limit: false,
         }
     }
@@ -1734,8 +1734,8 @@ impl Mesh {
     /// `POST /whatif` (5.9): the scenario answer to the request's body (see [`crate::scenario`]).
     /// With how many lists the figure of one `cell` read that the overrides do not reach.
     pub(crate) fn whatif(&self, body: &[u8], principal: Option<&Principal>) -> (Reply, usize) {
-        let mut not_reached = 0;
-        (self.inner.whatif(body, principal, &mut not_reached), not_reached)
+        let mut lists_missed = 0;
+        (self.inner.whatif(body, principal, &mut lists_missed), lists_missed)
     }
 
     /// `POST /x/calc` (Build 2 Part 3, `calc`): see [`crate::calc`].

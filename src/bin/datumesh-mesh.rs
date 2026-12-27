@@ -59,7 +59,7 @@
 //!                                descriptors, names and receipts, checked and written when every
 //!                                check passes; prints the result as one JCS line (exit 1 with the
 //!                                refusal on stderr). The owned namespaces are DATUMESH_NAMESPACES
-//! datumesh-mesh check-figures [<function or cell>...] [--sample <n> | --all] [--seed <s>] [--seconds <t>] [--json]
+//! datumesh-mesh recheck [<function or cell>...] [--sample <n> | --all] [--seed <s>] [--seconds <t>] [--json]
 //!                                whether held figures are what the recorded cells give: each is answered as a request
 //!                                would be today, and worked out anew with nothing held read. Writes nothing and asks no
 //!                                other mesh; takes serve's environment. Exit 0: all equal; 1: one differs; 2: not done.
@@ -117,7 +117,7 @@ fn main() {
         Some("keygen") => keygen(&args),
         Some("validate") => validate(&args),
         Some("declare") => declare(&args),
-        Some("check-figures") => check_figures(&args[1..]),
+        Some("recheck") => recheck(&args[1..]),
         Some("publish-stored") => {
             let file = args.get(1).unwrap_or_else(|| fail("publish-stored <file.jsonl> [--backfill]"));
             let host = std::env::var("DATUMESH_HOST").unwrap_or_else(|_| fail("DATUMESH_HOST is not set"));
@@ -212,7 +212,7 @@ fn main() {
             println!("{}", datumesh_http::openapi().to_pretty_json().unwrap_or_default());
         }
         Some(other) => fail(format!(
-            "unknown command {other} (serve, migrate, keygen, declare, check-figures, validate, apikey, publish-stored, rerun-tests, catalog-build, import-signed, import-vectors, openapi, health)"
+            "unknown command {other} (serve, migrate, keygen, declare, recheck, validate, apikey, publish-stored, rerun-tests, catalog-build, import-signed, import-vectors, openapi, health)"
         )),
     }
 }
@@ -316,10 +316,10 @@ fn keygen(args: &[String]) {
     }
 }
 
-/// `check-figures` (provisional), for the operator: see [`datumesh_http::check_figures`]. Exit 2 when it could not be done,
+/// `recheck` (provisional), for the operator: see [`datumesh_http::recheck`]. Exit 2 when it could not be done,
 /// so that 1 always means a figure that differs.
-fn check_figures(args: &[String]) {
-    let (mut options, words, json) = datumesh_http::check_figures::parse(args).unwrap_or_else(|e| undone(e));
+fn recheck(args: &[String]) {
+    let (mut options, words, json) = datumesh_http::recheck::parse(args).unwrap_or_else(|e| undone(e));
     let mut config = Config::from_env().unwrap_or_else(|e| undone(e));
     // Nothing is written: no cell of another mesh is fetched, and no test case installed.
     config.cross_mesh = false;
@@ -336,8 +336,8 @@ fn check_figures(args: &[String]) {
     let mesh = b.build().unwrap_or_else(|e| undone(e));
     let now = SystemClock.now();
     options.name(&mesh, &now, &words).unwrap_or_else(|e| undone(e));
-    let report = datumesh_http::check_figures::check(mesh.engine(), &**mesh.store(), &now, &options)
-        .unwrap_or_else(|e| undone(e));
+    let report =
+        datumesh_http::recheck::check(mesh.engine(), &**mesh.store(), &now, &options).unwrap_or_else(|e| undone(e));
     match json {
         true => println!("{}", String::from_utf8_lossy(&report.to_value().to_jcs())),
         false => print!("{}", report.to_text()),
@@ -345,9 +345,9 @@ fn check_figures(args: &[String]) {
     std::process::exit(report.code());
 }
 
-/// `check-figures` could not be done: 2, never 1.
+/// `recheck` could not be done: 2, never 1.
 fn undone(msg: impl std::fmt::Display) -> ! {
-    eprintln!("datumesh-mesh: check-figures: {msg}");
+    eprintln!("datumesh-mesh: recheck: {msg}");
     std::process::exit(2);
 }
 
@@ -440,8 +440,8 @@ fn serve() {
     if let Ok(f) = std::env::var("DATUMESH_FUEL") {
         b = b.fuel(f.parse().unwrap_or_else(|_| fail("DATUMESH_FUEL: a number")));
     }
-    b = b.kept_megabytes(
-        datumesh_http::config::kept_mb_of(std::env::var("DATUMESH_KEPT_MB").ok()).unwrap_or_else(|e| fail(e)),
+    b = b.cache_megabytes(
+        datumesh_http::config::cache_mb_of(std::env::var("DATUMESH_CACHE_MB").ok()).unwrap_or_else(|e| fail(e)),
     );
     let mesh = b.build().unwrap_or_else(|e| fail(e));
     let rt = tokio::runtime::Builder::new_multi_thread()

@@ -2,10 +2,10 @@
 
 ## Unreleased: whether held figures are right
 
-- **`datumesh-mesh check-figures`** (provisional), for the operator: each figure of a sample, or every one, is answered as a request would
-  be today and worked out anew from the recorded cells alone, and every difference is named, with the lowest figure where it begins. It
-  writes nothing and asks no other mesh. Exit 0, 1 (a figure differs) or 2 (not done). The module `check_figures` is the same for
-  datumesh-local. Needs datumesh-store's `held_figures` and datumesh-engine's `check_figures`.
+- **`datumesh-mesh recheck`** (provisional), for the operator: each figure of a sample, or every one, is answered as a request would
+  be today and worked out anew from the recorded cells alone, and every difference is named, with the figure where it starts (`starts_at`). It
+  writes nothing and asks no other mesh. Exit 0, 1 (a figure differs) or 2 (not done). The module `recheck` is the same for
+  datumesh-local. Needs datumesh-store's `held_figures` and datumesh-engine's `recheck`.
 
 ## Unreleased: several figures under one change
 
@@ -16,8 +16,8 @@
   once. Each has its own error, its own fuel and its own cost in the rate limit. A body with `cell` is answered as before.
 - **`POST /whatif` says which lists its overrides do not reach** (provisional). A slice override changes the one slice it names: a figure that
   reads another list, to which an added or changed cell belongs too, came out without it and without a word. With `cells` the item now
-  has `not_reached`, `[{list, not_added, not_removed}]`, beside its envelope; with `cell` the response has the header
-  `datumesh-not-reached` with their number. No value and no envelope changes. Absent when there is nothing to say.
+  has `lists_missed`, `[{list, not_added, not_removed}]`, beside its envelope; with `cell` the response has the header
+  `datumesh-lists-missed` with their number. No value and no envelope changes. Absent when there is nothing to say.
 
 ## Unreleased: a declaration can be closed
 
@@ -33,7 +33,7 @@
 
 ## Unreleased: a long process
 
-- **The mesh's own caches have a limit in bytes** (`DATUMESH_KEPT_MB`, `MeshBuilder::kept_megabytes`). They were limited by
+- **The mesh's own caches have a limit in bytes** (`DATUMESH_CACHE_MB`, `MeshBuilder::cache_megabytes`). They were limited by
   number only, up to about 131,000 answers and as many parsed targets, so a long process kept growing. The receipts served
   with their envelopes, the latest and the last good answers, parsed targets and descriptors now take at most half of
   the setting together, by an estimate; the encoded slices a quarter (64 MB at the default, as before). With 0 nothing is
@@ -47,12 +47,12 @@ Requires the unreleased datumesh-core and datumesh-formula of the class layer.
   `super` calls read, and binds them with the class in one transaction. This holds for methods given by hash too; one that reads
   `super` as the parent has it, where the class sees it otherwise, is refused (`E_CLASS_METHOD`).
 - **The public tests rule** asks no tests of a rebuilt method, whose text is its parent's; the tests a file gives it must pass.
-- **`GET /slice` of a computed method over its class's objects** (`extent.from`, SPEC 5.6, 16.1): the open class keys come from the
+- **`GET /slice` of a computed method over its class's objects** (`extent.objects_from`, SPEC 5.6, 16.1): the open class keys come from the
   recorded methods the class names, as of the slice's instant, a page at a time; another open argument needs its `extent`.
-- **A class line that defines a listed method again without its cells** (`extent.from`; the function before has values, the new one
+- **A class line that defines a listed method again without its cells** (`extent.objects_from`; the function before has values, the new one
   none, once the file is written) is answered with a warning that names both functions: `Published::warnings`, and `warning: ...` on
   the standard error of `publish-stored`. Never a refusal. `publish::list_warnings` gives it for a class bound another way.
-- **The describe index** takes a class's objects from the methods its `extent.from` names.
+- **The describe index** takes a class's objects from the methods its `extent.objects_from` names.
 - **`POST /x/calc` ranges over a class's objects** (`sum(<class>/m(k: *))`), as a definition does, where it answered
   `E_FORMULA_UNBOUNDED`.
 - **`/x/calc` and the tests of a definition read a method whose `super` is pinned to its parent's function**, where the evaluation
@@ -72,7 +72,7 @@ Requires the unreleased datumesh-core and datumesh-formula of the class layer.
   now. It is kept in memory and follows the store's change marker, so a class bound by another process is seen at the next
   request; a request that finds nothing moved makes two short reads. Needs the unreleased datumesh-store with
   `Store::class_bindings_from`.
-- **`describe` of a class** carries `rebuilt_from`, read off the stored descriptors.
+- **`describe` of a class** carries `from_parent`, read off the stored descriptors.
 
 ## Unreleased: a value is of its function's type (SPEC 8.1; provisional)
 
@@ -95,12 +95,12 @@ Requires the unreleased datumesh-core and datumesh-formula of the class layer.
 
 - **`GET /slice` answers a computed method's slice** when its definition lists the ids of the open arguments (`extent`,
   SPEC 15.13), where it answered `E_EVAL_UNAVAILABLE`. Each member is what its own `/cell` read answers: its own receipt,
-  trust and fuel. Ids with no value do not appear, and the page says how many and why: `omitted`, `{"count", "reasons"}`,
-  counted for the page (CSV: the headers `x-datumesh-omitted`, `x-datumesh-omitted-reasons`; Arrow: the metadata `omitted`,
-  `omitted_reasons`). The time budget cuts a page short with a `next`; a CSV or Arrow answer with more after it says
+  trust and fuel. Ids with no value do not appear, and the page says how many and why: `left_out`, `{"count", "reasons"}`,
+  counted for the page (CSV: the headers `x-datumesh-left-out`, `x-datumesh-left-out-reasons`; Arrow: the metadata `left_out`,
+  `left_out_reasons`). The time budget cuts a page short with a `next`; a CSV or Arrow answer with more after it says
   `x-datumesh-truncated`. An argument with no ids is 400, `E_FORMULA_UNBOUNDED`, with what to do. The names are provisional.
-- The page is written with core's type (`SlicePage::with_omitted`, unreleased datumesh-core), and this library's client reads it.
-- **Clients released so far** refuse a page with a member they do not know (5.5), so a page with `omitted` is `E_ENVELOPE`
+- The page is written with core's type (`SlicePage::with_left_out`, unreleased datumesh-core), and this library's client reads it.
+- **Clients released so far** refuse a page with a member they do not know (5.5), so a page with `left_out` is `E_ENVELOPE`
   to them, never a list silently short; a page that left nothing out reads as before. Recorded slices are unchanged.
 
 ## 0.7.2 (2026-12-25)

@@ -1,4 +1,4 @@
-//! The objects of a class as its `extent.from` lists them (SPEC 16.1, provisional): the keys of the cells, with a value as
+//! The objects of a class as its `extent.objects_from` lists them (SPEC 16.1, provisional): the keys of the cells, with a value as
 //! of the instant, of the stored methods it names; with several methods, each object once. In key order, read a page at a
 //! time from the store (`slice_page`), so what is held is one page of each method and never the list. And the cells of a
 //! computed method at them ([`ObjectCells`]), for a slice of it.
@@ -252,7 +252,7 @@ fn up_to(keys: &Args, names: &[String]) -> Args {
 
 impl Inner {
     /// The cells of `target`, a slice of a computed method `N/m` as of `asof`, after the cell with the open arguments
-    /// `cursor`: where `N` is a class with `extent.from` then, `m` its method (the same function) that takes all its
+    /// `cursor`: where `N` is a class with `extent.objects_from` then, `m` its method (the same function) that takes all its
     /// keys, and a key with no `extent` is open. `arg` is an open argument with no `extent`, which the refusal names
     /// when this is not so; an open argument beside the keys needs an `extent` too. About `rows` objects are read at a time.
     pub(crate) fn object_cells(

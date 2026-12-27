@@ -1,4 +1,4 @@
-//! What the mesh keeps between requests beside its engine, within a share of `DATUMESH_KEPT_MB`.
+//! What the mesh keeps between requests beside its engine, within a share of `DATUMESH_CACHE_MB`.
 //!
 //! The engine keeps answers and lists up to the setting. The mesh's own caches (the receipts it served with their
 //! envelopes, the latest and the last good answers, parsed targets, descriptors) together take at most half of it, and the
@@ -26,15 +26,15 @@ pub(crate) struct Shares {
 }
 
 impl Shares {
-    pub(crate) fn of(kept_bytes: usize) -> Shares {
+    pub(crate) fn of(cache_bytes: usize) -> Shares {
         Shares {
-            latest: kept_bytes / 4,
-            last_good: kept_bytes / 8,
-            infos: kept_bytes / 16,
-            by_hash: kept_bytes / 64,
-            targets: kept_bytes / 32,
-            descriptors: kept_bytes / 64,
-            bodies: kept_bytes / 4,
+            latest: cache_bytes / 4,
+            last_good: cache_bytes / 8,
+            infos: cache_bytes / 16,
+            by_hash: cache_bytes / 64,
+            targets: cache_bytes / 32,
+            descriptors: cache_bytes / 64,
+            bodies: cache_bytes / 4,
         }
     }
 }

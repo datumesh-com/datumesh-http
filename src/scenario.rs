@@ -13,10 +13,10 @@
 //!
 //! A figure may read lists that the overrides do not reach, though a cell they change belongs there: a slice override changes
 //! the one slice it names. Said beside the envelope, whose members 5.9 fixes (provisional): with `cells` as the item's
-//! `not_reached`, `[{"list", "not_added", "not_removed"}]`; with `cell` as the number of those lists, in a header.
+//! `lists_missed`, `[{"list", "not_added", "not_removed"}]`; with `cell` as the number of those lists, in a header.
 use datumesh_core::json::{self, Value};
 use datumesh_core::{Answer, Cell, CellRef, CycleFix, ErrorCode, Fault, Scalar, Scenario, Type};
-use datumesh_engine::{EngineError, NotReached, Overrides, ScenarioAnswer, ScenarioOverride, Solve};
+use datumesh_engine::{EngineError, ListMissed, Overrides, ScenarioAnswer, ScenarioOverride, Solve};
 
 use crate::apikeys::Principal;
 use crate::call::{self, Target};
@@ -78,7 +78,7 @@ fn cell_value(c: &Cell) -> Value {
 }
 
 /// A list that the overrides do not reach, as an item of `cells` names it.
-fn not_reached_value(n: &NotReached) -> Value {
+fn list_missed_value(n: &ListMissed) -> Value {
     let cells = |cells: &[Cell]| Value::Array(cells.iter().map(cell_value).collect());
     Value::Object(vec![
         ("list".into(), n.list.to_value()),
@@ -165,8 +165,8 @@ impl Inner {
     }
 
     /// `POST /whatif`: the scenario of the body's cell, or of each of its cells, under its overrides (5.9).
-    /// `not_reached`: how many lists the figure of `cell` read that the overrides do not reach.
-    pub(crate) fn whatif(&self, body: &[u8], principal: Option<&Principal>, not_reached: &mut usize) -> Reply {
+    /// `lists_missed`: how many lists the figure of `cell` read that the overrides do not reach.
+    pub(crate) fn whatif(&self, body: &[u8], principal: Option<&Principal>, lists_missed: &mut usize) -> Reply {
         let v = match json::parse(body) {
             Ok(v) => v,
             Err(e) => return bad(e.code()),
@@ -253,7 +253,7 @@ impl Inner {
         };
         match self.engine.whatif(&target.reference, asof.as_deref(), &ov, solve.as_ref()) {
             Ok(a) => {
-                *not_reached = a.not_reached.len();
+                *lists_missed = a.lists_missed.len();
                 self.scenario_reply(a)
             }
             Err(e) => self.whatif_error(e),
@@ -317,10 +317,10 @@ impl Inner {
     }
 
     /// The scenario of each of `texts` under `ov` as of `at`: a list of `{"envelope", "request", "status"}` in order, each with
-    /// `not_reached` when there is any.
+    /// `lists_missed` when there is any.
     fn whatif_many(&self, texts: &[&str], at: &str, ov: &Overrides, principal: Option<&Principal>) -> Reply {
         let mut replies: Vec<Option<Reply>> = Vec::with_capacity(texts.len());
-        let mut not_reached: Vec<Vec<NotReached>> = vec![Vec::new(); texts.len()];
+        let mut lists_missed: Vec<Vec<ListMissed>> = vec![Vec::new(); texts.len()];
         let (mut asked, mut places) = (Vec::new(), Vec::new());
         for (i, text) in texts.iter().enumerate() {
             replies.push(match self.whatif_cell(text, at, principal, false) {
@@ -341,14 +341,14 @@ impl Inner {
         for (i, answer) in places.into_iter().zip(answers) {
             replies[i] = Some(match answer {
                 Ok(mut a) => {
-                    not_reached[i] = std::mem::take(&mut a.not_reached);
+                    lists_missed[i] = std::mem::take(&mut a.lists_missed);
                     self.scenario_reply(a)
                 }
                 Err(e) => self.whatif_error(e),
             });
         }
         let mut out = b"[".to_vec();
-        for ((text, reply), lists) in texts.iter().zip(&replies).zip(&not_reached) {
+        for ((text, reply), lists) in texts.iter().zip(&replies).zip(&lists_missed) {
             let Some(reply) = reply else { return envelope::error_reply(ErrorCode::EvalUnavailable) };
             if out.len() > 1 {
                 out.push(b',');
@@ -356,8 +356,8 @@ impl Inner {
             out.extend_from_slice(b"{\"envelope\":");
             out.extend_from_slice(&reply.body);
             if !lists.is_empty() {
-                out.extend_from_slice(b",\"not_reached\":");
-                out.extend_from_slice(&Value::Array(lists.iter().map(not_reached_value).collect()).to_jcs());
+                out.extend_from_slice(b",\"lists_missed\":");
+                out.extend_from_slice(&Value::Array(lists.iter().map(list_missed_value).collect()).to_jcs());
             }
             out.extend_from_slice(b",\"request\":");
             out.extend_from_slice(&Value::String(text.to_string()).to_jcs());
