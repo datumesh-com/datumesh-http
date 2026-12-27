@@ -7,8 +7,8 @@
 //! 3. One item that faults, one name not bound, one text that does not parse, one restricted by policy: its own envelope and status,
 //!    the others right.
 //! 4. Refused whole, one envelope: `cell` and `cells` together, `cells` with `solve`, `cells` that is no array or holds a
-//!    non-string (E_SCHEMA), 65 cells (E_CANON_LIMIT), a bad override (its code), empty overrides (E_SCHEMA).
-//! 5. No cells: 200 and `[]`.  6. The rate limit: n cells cost n.  7. Nothing stored: `/cell` afterwards gives the real figure, no new
+//!    non-string (E_SCHEMA), 65 cells (E_CANON_LIMIT), a bad override (its code), empty overrides (E_SCHEMA), no cell (E_SCHEMA).
+//! 5. No cells: 400, `bad_request` with E_SCHEMA, one envelope.  6. The rate limit: n cells cost n.  7. Nothing stored: `/cell` afterwards gives the real figure, no new
 //!    receipt or version.  8. The body with `cell` answers as before.
 
 #[path = "common/calculus.rs"]
@@ -175,15 +175,20 @@ async fn a_bad_body_is_refused_whole_with_one_envelope() {
     }
 }
 
-/// 5. No cells: 200 and `[]`.
+/// 5. No cells: a malformed request, 400 `bad_request` with `E_SCHEMA`, one envelope.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn no_cells_is_200_and_an_empty_array() {
+async fn no_cells_is_a_400_with_e_schema() {
     let c = calc();
     let m = mesh("wc-none").await;
     let ov = canonical_overrides(&[(reading(&c, &m, "N"), "1")]);
     let r = m.whatif(&json!({"cells": [], "overrides": ov})).await;
-    assert_eq!(r.status, 200, "{}", text_of(&r));
-    assert_eq!(r.json, json!([]));
+    assert_eq!(r.status, 400, "{}", text_of(&r));
+    assert_eq!(
+        (r.json["outcome"].as_str(), r.json["error"].as_str()),
+        (Some("bad_request"), Some("E_SCHEMA")),
+        "{}",
+        r.json
+    );
 }
 
 /// 6. The rate limit: n cells cost n.
