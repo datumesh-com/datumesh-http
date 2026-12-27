@@ -1,8 +1,8 @@
 //! `POST /x/calc` over a class's open key, and a method whose `super` is pinned (the implementer's request of 25 Dec; written
 //! before the source was compiled, tests unreleased).
 //! 1. calc of `sum(acct/balance(account: *, day: 2026-01-05))`: sum 600, count 2, a filter (400), a subclass with `super.balance(day)
-//!    + 10` (a 250, b 450: 700), an asof before `b` was recorded (200), a class without `from`: 400 `E_FORMULA_UNBOUNDED`.
-//!    Class `acct`: `opened`, `moves` stored, `balance` reads itself the day before; `extent.from: ["opened"]`; accounts `a` (moves
+//!    + 10` (a 250, b 450: 700), an asof before `b` was recorded (200), a class without `objects_from`: 400 `E_FORMULA_UNBOUNDED`.
+//!    Class `acct`: `opened`, `moves` stored, `balance` reads itself the day before; `extent.objects_from: ["opened"]`; accounts `a` (moves
 //!    100, 50, -20, 30, 40 on 1 to 5 January) and `b` = 2a.
 //! 2. a method whose `super` is pinned to the parent's function: P stored `moves`; S's `moves` = `super.moves(day) * 2`: (a) calc of
 //!    `S/moves(account: "a", day: ...)` gives the double; (b) a class line of S with tests whose `inputs` give `P/moves(...)` a value
@@ -43,7 +43,7 @@ fn class_line(name: &str, parent: Option<&str>, methods: Value, from: bool) -> S
         }
     }
     if from {
-        d["extent"] = json!({"from": ["opened"]});
+        d["extent"] = json!({"objects_from": ["opened"]});
     }
     json!({"class": name, "descriptor": d}).to_string()
 }

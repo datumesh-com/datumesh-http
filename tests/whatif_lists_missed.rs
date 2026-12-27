@@ -7,10 +7,10 @@
 //! change. The envelope of 5.9 stays byte for byte as it is.
 //!
 //! Provisional members (the request's; every name is its):
-//! * `cells`: an item gets, beside `envelope`, `request` and `status`, a member `not_reached`: an array of
+//! * `cells`: an item gets, beside `envelope`, `request` and `status`, a member `lists_missed`: an array of
 //!   {"list": <slice object>, "not_added": [<cell object>...], "not_removed": [<cell object>...]}, sorted by the list's id; absent when
 //!   there is nothing to say (the item is then byte for byte today's: exactly the three members).
-//! * `cell`: the body is unchanged; the header `datumesh-not-reached: <number of lists>`, absent when there is none.
+//! * `cell`: the body is unchanged; the header `datumesh-lists-missed: <number of lists>`, absent when there is none.
 //!
 //! Cases: 1 both forms, both figures; 2 the other order of the cells; 3 a value override alone of an unrecorded cell (both figures told);
 //! 4 a what-if that names every list read (all() and on_day(d); nothing told, no header), 4b only the open list named (on_day told), 4c a
@@ -99,7 +99,7 @@ async fn mesh(label: &str) -> Served {
     serve_lite(label, &lines(), None, |_| {}).await
 }
 
-/// `POST /whatif` with the response header `datumesh-not-reached` as well.
+/// `POST /whatif` with the response header `datumesh-lists-missed` as well.
 async fn post(m: &Served, body: &Value) -> (u16, Option<String>, Vec<u8>) {
     let r = m
         .http
@@ -110,7 +110,7 @@ async fn post(m: &Served, body: &Value) -> (u16, Option<String>, Vec<u8>) {
         .await
         .unwrap();
     let status = r.status().as_u16();
-    let header = r.headers().get("datumesh-not-reached").map(|h| h.to_str().unwrap().to_string());
+    let header = r.headers().get("datumesh-lists-missed").map(|h| h.to_str().unwrap().to_string());
     (status, header, r.bytes().await.unwrap().to_vec())
 }
 
@@ -121,7 +121,7 @@ fn keys(v: &Value) -> Vec<String> {
 }
 
 const PLAIN: [&str; 3] = ["envelope", "request", "status"];
-const TOLD: [&str; 4] = ["envelope", "not_reached", "request", "status"];
+const TOLD: [&str; 4] = ["envelope", "lists_missed", "request", "status"];
 
 async fn items(m: &Served, cells: &[String], ov: &Value) -> Vec<Value> {
     let r = m.whatif(&json!({"cells": cells, "asof": MESH_NOW, "overrides": ov})).await;
@@ -136,7 +136,7 @@ fn value_of(item: &Value) -> String {
 
 /// What the item of `between` says: one list, of the function takings, open on `id`, not on `day`.
 fn assert_told_between(m: &Served, item: &Value, added: &[Value], removed: &[Value]) {
-    let nr = item["not_reached"].as_array().unwrap_or_else(|| panic!("not_reached: {item}"));
+    let nr = item["lists_missed"].as_array().unwrap_or_else(|| panic!("lists_missed: {item}"));
     assert_eq!(nr.len(), 1, "one list: {item}");
     let l = &nr[0];
     assert_eq!(keys(l), ["list", "not_added", "not_removed"], "{l}");
@@ -173,7 +173,7 @@ async fn both_forms_both_figures() {
     let (j0, j1): (Value, Value) = (serde_json::from_slice(&b0).unwrap(), serde_json::from_slice(&b1).unwrap());
     assert_eq!(j0, got[0]["envelope"], "the body of `cell` is the envelope of the item");
     assert_eq!(j1, got[1]["envelope"]);
-    assert!(j1.get("not_reached").is_none(), "5.9's envelope has no such member: {j1}");
+    assert!(j1.get("lists_missed").is_none(), "5.9's envelope has no such member: {j1}");
     // 6. The envelope passes core's check (the open list as 4.4 writes it).
     let slice = slice_json(&m, TAK, &[], &["day", "id"]);
     let canon = Value::Array(vec![canonical_slice_override(&slice, &[(r_cell(&m, "r2", R2_DAY), "40")], &[])]);
@@ -210,7 +210,7 @@ async fn a_value_override_alone_of_an_unrecorded_cell_tells_both_figures() {
     assert_eq!(keys(&got[0]), TOLD, "{}", got[0]);
     assert_eq!(keys(&got[1]), TOLD);
     let r2 = r_cell(&m, "r2", R2_DAY);
-    let nr = got[0]["not_reached"].as_array().unwrap();
+    let nr = got[0]["lists_missed"].as_array().unwrap();
     assert_eq!(nr.len(), 1);
     assert_eq!(nr[0]["list"]["args"]["day"], "*", "all() reads the open list: {}", nr[0]);
     assert_eq!(nr[0]["not_added"], json!([r2]));
@@ -234,7 +234,7 @@ async fn a_what_if_that_names_every_list_read_tells_nothing() {
     for cell in [all_call(), on_day_call()] {
         let (s, h, b) = post(&m, &json!({"cell": cell, "asof": MESH_NOW, "overrides": ov})).await;
         assert_eq!((s, h), (200, None), "{}", String::from_utf8_lossy(&b));
-        assert!(!String::from_utf8_lossy(&b).contains("not_reached"));
+        assert!(!String::from_utf8_lossy(&b).contains("lists_missed"));
     }
 }
 
@@ -247,7 +247,7 @@ async fn naming_only_the_open_list_tells_the_list_of_the_day() {
     assert_eq!((value_of(&got[0]), value_of(&got[1])), ("140".to_string(), "0".to_string()));
     assert_eq!(keys(&got[0]), PLAIN);
     assert_eq!(keys(&got[1]), TOLD);
-    let nr = got[1]["not_reached"].as_array().unwrap();
+    let nr = got[1]["lists_missed"].as_array().unwrap();
     assert_eq!(nr.len(), 1, "{}", got[1]);
     assert_eq!(nr[0]["list"]["fn"], "takings");
     assert_eq!(nr[0]["list"]["args"]["id"], "*");
@@ -267,7 +267,7 @@ async fn naming_a_range_list_is_refused_today() {
     eprintln!("a range list named: {} {} {code}", r.status, r.json["outcome"]);
     assert_eq!(r.json["outcome"], "bad_request", "{}", String::from_utf8_lossy(&r.body));
     assert_eq!(code, "E_PARSE_URI", "(if it is another code, print and look: {})", String::from_utf8_lossy(&r.body));
-    assert!(!String::from_utf8_lossy(&r.body).contains("not_reached"));
+    assert!(!String::from_utf8_lossy(&r.body).contains("lists_missed"));
     let (s, h, b) = post(&m, &json!({"cell": between_call(), "asof": MESH_NOW, "overrides": ov})).await;
     assert_eq!(s, 400, "{}", String::from_utf8_lossy(&b));
     assert_eq!(h, None, "no header on a refusal");
@@ -299,13 +299,13 @@ async fn a_caller_who_may_not_read_the_list_gets_no_more_through_the_member() {
     eprintln!("whatif for a caller without the right to takings: {} {}", r.status, String::from_utf8_lossy(&r.body));
     let named: Vec<Value> = vec![r_cell(&m, "r1", "2025-01-11"), r_cell(&m, "r2", R2_DAY)];
     let Some(arr) = r.json.as_array() else {
-        assert!(!String::from_utf8_lossy(&r.body).contains("not_reached"), "refused whole: nothing told");
+        assert!(!String::from_utf8_lossy(&r.body).contains("lists_missed"), "refused whole: nothing told");
         return;
     };
     for item in arr {
         if item["envelope"]["outcome"] != "scenario" {
-            assert!(item.get("not_reached").is_none(), "an item that is no scenario tells no list: {item}");
-        } else if let Some(nr) = item.get("not_reached") {
+            assert!(item.get("lists_missed").is_none(), "an item that is no scenario tells no list: {item}");
+        } else if let Some(nr) = item.get("lists_missed") {
             for l in nr.as_array().unwrap() {
                 for c in l["not_added"].as_array().unwrap().iter().chain(l["not_removed"].as_array().unwrap()) {
                     assert!(named.contains(c), "a cell the caller did not name: {c}");

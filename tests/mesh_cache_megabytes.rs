@@ -1,4 +1,4 @@
-//! `MeshBuilder::kept_megabytes(n)` also bounds the mesh's own caches of answers (track 1, 25 Dec; test writer's; the mesh
+//! `MeshBuilder::cache_megabytes(n)` also bounds the mesh's own caches of answers (track 1, 25 Dec; test writer's; the mesh
 //! side is not written yet when these tests are: a share of that setting by an estimate in bytes, 0 keeps nothing there either).
 //!
 //! 1. the answers (status, and the receipt's value) of many different cells, asked twice and in turn, are the same with 0, 1
@@ -6,7 +6,7 @@
 //! 2. `stale` after another mesh fails: with the default as today (a receipt served before, `stale`); with 0 no last good
 //!    answer is kept, so none is given: the request is the error `E_FOREIGN_UNAVAILABLE` (502) (the spec's `stale` is "a receipt
 //!    for the cell before", which a mesh that keeps nothing has not; if the spec is read otherwise, this test changes);
-//! 3. a child process (this binary again) with `kept_megabytes(8)` over some thousands of different cells whose memory bends:
+//! 3. a child process (this binary again) with `cache_megabytes(8)` over some thousands of different cells whose memory bends:
 //!    RssAnon after 4,000 different cells is not far above that after 1,000 (read from the child's line anywhere in its text).
 
 mod common;
@@ -20,7 +20,7 @@ const A: &str = "mesh-a.example";
 const B: &str = "mesh-b.example";
 const SIG: &str = r#"{"args":{"i":{"type":"number","unit":"EUR","valid":false}},"order":["i"],"returns":{"type":"number","unit":"EUR"}}"#;
 
-/// A mesh with `obs(i)` stored and `twice(i)` = obs * 2 (both for i below `cells`), kept_megabytes as given (None: the default).
+/// A mesh with `obs(i)` stored and `twice(i)` = obs * 2 (both for i below `cells`), cache_megabytes as given (None: the default).
 async fn mesh(mb: Option<usize>, cells: usize) -> Node {
     let a = Node::start_with(
         Setup::new(A),
@@ -29,7 +29,7 @@ async fn mesh(mb: Option<usize>, cells: usize) -> Node {
             c.budget = Duration::from_secs(5);
         },
         move |b| match mb {
-            Some(n) => b.kept_megabytes(n),
+            Some(n) => b.cache_megabytes(n),
             None => b,
         },
     )
@@ -77,11 +77,11 @@ async fn the_answers_of_many_cells_are_the_same_with_0_1_and_the_default() {
         seen.push((name.to_string(), first.into_iter().map(|(s, v, _)| (s, v)).collect()));
     }
     for (name, answers) in &seen[1..] {
-        assert_eq!(answers, &seen[0].1, "kept_megabytes {name}: the same answers as with 0");
+        assert_eq!(answers, &seen[0].1, "cache_megabytes {name}: the same answers as with 0");
     }
 }
 
-/// With the default a cell of another mesh read before is `stale` once that mesh is down; with `kept_megabytes(0)` the mesh keeps
+/// With the default a cell of another mesh read before is `stale` once that mesh is down; with `cache_megabytes(0)` the mesh keeps
 /// no last good answer and says `E_FOREIGN_UNAVAILABLE`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn stale_after_another_mesh_fails_with_the_default_and_not_with_0() {
@@ -103,7 +103,7 @@ async fn stale_after_another_mesh_fails_with_the_default_and_not_with_0() {
                 c.peers.insert(B.into(), b_addr.clone());
             },
             move |bld| match mb {
-                Some(m) => bld.kept_megabytes(m),
+                Some(m) => bld.cache_megabytes(m),
                 None => bld,
             },
         )
@@ -144,7 +144,7 @@ async fn child() {
     println!("KM_RSSANON_KB={},{}", at[0], at[1]);
 }
 
-/// With `kept_megabytes(8)` over thousands of different cells the process's memory bends: RssAnon after 4,000 different cells
+/// With `cache_megabytes(8)` over thousands of different cells the process's memory bends: RssAnon after 4,000 different cells
 /// is not far above that after 1,000. The margin (96 MB) is a good deal over 8 MB of kept answers and the allocator's noise, and
 /// well under what unbounded caches of 3,000 more answers (each with its receipt, a few kB) and lists would add.
 #[cfg(target_os = "linux")]

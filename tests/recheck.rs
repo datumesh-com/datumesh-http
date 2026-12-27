@@ -1,4 +1,4 @@
-//! http, `datumesh-mesh check-figures [<function or cell>...] [--sample N | --all] [--seed S] [--seconds T] [--json]` (BRIEF-check-figures.md,
+//! http, `datumesh-mesh recheck [<function or cell>...] [--sample N | --all] [--seed S] [--seconds T] [--json]` (BRIEF-check-figures.md,
 //! cases 1, 2, 4 and 7; track 1, 25 Dec; test writer's; written before the source; names provisional; not compiled or run). For the operator, no
 //! route. The binary runs against the database of a `Node` (`DATABASE_URL`, `DATUMESH_HOST`, `DATUMESH_KEY_FILE`); a held figure is spoiled
 //! through the store.
@@ -48,7 +48,7 @@ async fn mesh() -> Node {
 }
 
 fn key_file(a: &Node) -> PathBuf {
-    let path = std::env::temp_dir().join(format!("check-figures-{}-{}.key", std::process::id(), a.db.name));
+    let path = std::env::temp_dir().join(format!("recheck-{}-{}.key", std::process::id(), a.db.name));
     let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&path).unwrap();
     writeln!(f, "{}", datumesh_core::lexical::to_hex(&seed_for(&a.host))).unwrap();
     path
@@ -56,7 +56,7 @@ fn key_file(a: &Node) -> PathBuf {
 
 fn run(a: &Node, args: &[&str]) -> (i32, Value, String) {
     let key = key_file(a);
-    let mut all = vec!["check-figures"];
+    let mut all = vec!["recheck"];
     all.extend_from_slice(args);
     all.push("--json");
     let out: Output = std::process::Command::new(env!("CARGO_BIN_EXE_datumesh-mesh"))
@@ -73,7 +73,7 @@ fn run(a: &Node, args: &[&str]) -> (i32, Value, String) {
         .map(|l| json::parse(l.as_bytes()).unwrap_or_else(|e| panic!("not JSON ({e:?}): {l}")))
         .unwrap_or(Value::Null);
     let all_text = format!("{stdout}{}", String::from_utf8_lossy(&out.stderr));
-    eprintln!("check_figures: {all:?}: exit {:?}: {all_text}", out.status.code());
+    eprintln!("recheck: {all:?}: exit {:?}: {all_text}", out.status.code());
     (out.status.code().unwrap_or(-1), v, all_text)
 }
 
@@ -182,12 +182,12 @@ async fn c2_a_spoiled_figure_is_named_and_c4_nothing_is_written() {
     };
     let spoiled = by("double");
     assert_eq!(spoiled.get("held").and_then(Value::as_str), Some("999"), "{text}");
-    assert_eq!(spoiled.get("anew").and_then(Value::as_str), Some("200"), "{text}");
-    // The figure two above names `lowest`: the spoiled one.
-    let lowest = by("plus2").get("lowest").unwrap_or_else(|| panic!("plus2 names `lowest`: {text}"));
-    assert!(lowest.get("cell").and_then(Value::as_str).is_some_and(|c| c.contains("double")), "{text}");
-    assert_eq!(lowest.get("held").and_then(Value::as_str), Some("999"), "{text}");
-    assert_eq!(lowest.get("anew").and_then(Value::as_str), Some("200"), "{text}");
+    assert_eq!(spoiled.get("recalculated").and_then(Value::as_str), Some("200"), "{text}");
+    // The figure two above names `starts_at`: the spoiled one.
+    let starts_at = by("plus2").get("starts_at").unwrap_or_else(|| panic!("plus2 names `starts_at`: {text}"));
+    assert!(starts_at.get("cell").and_then(Value::as_str).is_some_and(|c| c.contains("double")), "{text}");
+    assert_eq!(starts_at.get("held").and_then(Value::as_str), Some("999"), "{text}");
+    assert_eq!(starts_at.get("recalculated").and_then(Value::as_str), Some("200"), "{text}");
     assert_eq!(tables(&a), before, "nothing written, also after a difference");
 }
 

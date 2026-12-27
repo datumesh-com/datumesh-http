@@ -1,6 +1,6 @@
 //! The lost-list warning at publish (the implementer's request of 25 Dec, group C; DESIGN-object-lists-and-slices.md 4.7,
 //! "The list method defined again": its old cells belong to the old hash, so the list is empty until they are recorded
-//! again, and a sum is 0). A class bound again whose `extent.from` method has a NEW function hash and no cells, while the
+//! again, and a sum is 0). A class bound again whose `extent.objects_from` method has a NEW function hash and no cells, while the
 //! old function has some, gives ONE warning naming the class, the method and both hashes; the class IS bound (a warning, never
 //! a refusal). `Published::warnings` (provisional): a `Vec<String>`, empty when there is none. Local's `Defined::warnings` is
 //! `datumesh-local-over`'s to test.
@@ -41,7 +41,7 @@ fn class_text(unit: &str, extra_methods: Value) -> String {
         "keys": {"k": {"key_normalisation": "none", "type": "string"}},
         "methods": methods,
         "order": ["k"],
-        "extent": {"from": ["net"]},
+        "extent": {"objects_from": ["net"]},
         "steward": {"namespace": HOST, "process": format!("https://{HOST}/classes/change")}}})
     .to_string()
 }

@@ -13,9 +13,9 @@
 //!   the items of `POST /cells` (5.7), so the page does not fail as a whole at the fuel a single question passes.
 //! * **A member without a value** (a fault, or an input it has not got) does not appear (5.6). Design 4.5: a page claims
 //!   nothing about a total, so the answer must SAY what it left out, since a silent gap in a balance sheet is dangerous.
-//!   Proposed, **provisional**: a page member `omitted` = `{"count": <n>, "reasons": {"<code>": <n>, ...}}`, counting the
+//!   Proposed, **provisional**: a page member `left_out` = `{"count": <n>, "reasons": {"<code>": <n>, ...}}`, counting the
 //!   ids of this page that gave no member, by the fault or error code; absent (or count 0) when none. For CSV and Arrow
-//!   the same count is the response header `x-datumesh-omitted` and the Arrow schema metadata key `omitted`.
+//!   the same count is the response header `x-datumesh-left-out` and the Arrow schema metadata key `left_out`.
 //! * **The page**: `limit` bounds the members of a page, the cursor (`next`, `after`) is the recorded one's; a page the
 //!   time budget (`DATUMESH_BUDGET_MS`) cuts short is still `200 ok`, with the members done and a `next` for the rest and
 //!   at least one member (progress), never `pending` (5.6: `pending` is `E_ENVELOPE` there) and never a 5xx.
@@ -263,8 +263,8 @@ fn value_of(m: &Value) -> String {
 }
 
 /// The count left out and the reasons the page gives (0 and null when it says nothing).
-fn omitted(v: &Value) -> (u64, Value) {
-    let o = &v["omitted"];
+fn left_out(v: &Value) -> (u64, Value) {
+    let o = &v["left_out"];
     (o["count"].as_u64().unwrap_or(0), o["reasons"].clone())
 }
 
@@ -317,7 +317,7 @@ async fn the_page_has_the_shape_of_a_recorded_page() {
     let computed = w.get(&slice_path(BS, &format!("as_at={D30}&line=*"))).await;
     let recorded = w.get(&slice_path(LEDGER, &format!("as_at={D30}&line=*"))).await;
     let keys = |v: &Value| -> Vec<String> {
-        let mut k: Vec<String> = v.as_object().unwrap().keys().filter(|k| *k != "omitted").cloned().collect();
+        let mut k: Vec<String> = v.as_object().unwrap().keys().filter(|k| *k != "left_out").cloned().collect();
         k.sort();
         k
     };
@@ -345,7 +345,7 @@ async fn a_member_that_faults_and_one_not_covered_are_left_out_and_counted() {
     let got = lines_of(&v);
     assert!(!got.contains(&"LFAULT".to_string()) && !got.contains(&"LNONE".to_string()), "{got:?}");
     assert_eq!(got.len(), 10);
-    let (count, reasons) = omitted(&v);
+    let (count, reasons) = left_out(&v);
     assert_eq!(count, 2, "the page says how many ids gave no member: {v}");
     assert_eq!(reasons["E_FORMULA_DIV_ZERO"], 1, "and why: {v}");
     assert_eq!(reasons["not_covered"], 1, "a read of a cell with no value is not_covered (SPEC 15.11): {v}");
@@ -355,7 +355,7 @@ async fn a_member_that_faults_and_one_not_covered_are_left_out_and_counted() {
     }
     // a page with none left out says nothing of the kind
     let v = w.get(&slice_path(LEDGER, &format!("as_at={D30}&line=*"))).await;
-    assert!(v.get("omitted").is_none(), "a recorded slice has no such member: {v}");
+    assert!(v.get("left_out").is_none(), "a recorded slice has no such member: {v}");
 }
 
 /// A page empty because nothing has a value yet still says what it left out: here every id (an empty balance sheet is
@@ -366,7 +366,7 @@ async fn an_empty_page_says_how_many_were_left_out() {
     let v = w.get(&slice_path(BS, &format!("as_at={D30}&line=*&asof={BEFORE_DATA}"))).await;
     assert_eq!(v["outcome"], "ok", "{v}");
     assert!(members(&v).is_empty(), "{v}");
-    assert_eq!(omitted(&v).0, 12, "all twelve ids: {v}");
+    assert_eq!(left_out(&v).0, 12, "all twelve ids: {v}");
 }
 
 // ---- paging ---------------------------------------------------------------------------------------------------------
@@ -390,7 +390,7 @@ async fn pages_with_a_cursor_over_a_thousand_members() {
             if let (Some(last), Some(first)) = (got.last(), members(&v).first()) {
                 assert!(*last < arg_of(first, "line"), "the page starts after the last member before it");
             }
-            let o = omitted(&v).0;
+            let o = left_out(&v).0;
             per_page.push(o);
             left += o;
             got.extend(lines_of(&v));
@@ -420,7 +420,7 @@ async fn an_earlier_asof_gives_the_members_as_they_were() {
     assert_eq!(value_of(&members(&then)[2]), "1.5", "{then}");
     assert_eq!(value_of(&members(&now)[2]), "150", "{now}");
     assert_eq!(lines_of(&then), lines_of(&now));
-    assert_eq!(omitted(&then).0, 2);
+    assert_eq!(left_out(&then).0, 2);
     for m in members(&then) {
         assert!(m["receipt"]["asof"].as_str().unwrap_or("") <= BETWEEN, "{m}");
     }
@@ -429,7 +429,7 @@ async fn an_earlier_asof_gives_the_members_as_they_were() {
 }
 
 /// A further bound argument gives another slice: at 2025-06-29 only the even lines have a ledger figure, so the odd ones
-/// and the two oddities are left out: 5 members, 7 omitted.
+/// and the two oddities are left out: 5 members, 7 left out.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_further_bound_argument_gives_its_own_members() {
     let w = world().await;
@@ -440,7 +440,7 @@ async fn a_further_bound_argument_gives_its_own_members() {
         assert_eq!(arg_of(m, "as_at"), D29);
     }
     assert_eq!(value_of(&members(&v)[0]), "10", "{v}");
-    assert_eq!(omitted(&v).0, 7, "{v}");
+    assert_eq!(left_out(&v).0, 7, "{v}");
 }
 
 /// Two open arguments: the members are the product of the two lists, in the order of 5.6 (the open arguments in ascending
@@ -454,7 +454,7 @@ async fn two_open_arguments_are_listed_in_key_order() {
     let mut want: Vec<(String, String)> = (2..=10).step_by(2).map(|i| (D29.to_string(), id(i))).collect();
     want.extend((1..=10).map(|i| (D30.to_string(), id(i))));
     assert_eq!(keys, want, "as_at first, then line");
-    assert_eq!(omitted(&v).0, 24 - 15, "{v}");
+    assert_eq!(left_out(&v).0, 24 - 15, "{v}");
 }
 
 // ---- a range, and an argument without ids -------------------------------------------------------------------------
@@ -494,7 +494,7 @@ async fn an_argument_without_ids_is_refused_and_the_message_says_what_to_do() {
 
 /// CSV and Arrow, as a recorded slice has them: the same members in key order, the same columns (the open arguments,
 /// `value`, `type`, `receipt`, `tx`, `asof`: Arrow; `<open>,value,tx`: CSV), and the count left out in
-/// `x-datumesh-omitted` (CSV) and the schema metadata `omitted` (Arrow).
+/// `x-datumesh-left-out` (CSV) and the schema metadata `left_out` (Arrow).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn csv_and_arrow_are_as_for_a_recorded_slice() {
     let w = world().await;
@@ -502,7 +502,7 @@ async fn csv_and_arrow_are_as_for_a_recorded_slice() {
     let (s, h, b) = w.raw(&slice_path(BS, &format!("as_at={D30}&line=*&format=csv"))).await;
     assert_eq!(s, 200, "{}", String::from_utf8_lossy(&b));
     assert!(h.get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").starts_with("text/csv"), "{h:?}");
-    assert_eq!(h.get("x-datumesh-omitted").and_then(|v| v.to_str().ok()), Some("2"), "{h:?}");
+    assert_eq!(h.get("x-datumesh-left-out").and_then(|v| v.to_str().ok()), Some("2"), "{h:?}");
     let text = String::from_utf8(b).unwrap();
     let rows: Vec<&str> = text.split("\r\n").filter(|l| !l.is_empty()).collect();
     assert_eq!(rows[0], "line,value,tx", "{text}");
@@ -518,7 +518,7 @@ async fn csv_and_arrow_are_as_for_a_recorded_slice() {
     let schema = reader.schema();
     let names: Vec<&str> = schema.fields().iter().map(|f| f.name().as_str()).collect();
     assert_eq!(names, ["line", "value", "type", "receipt", "tx", "asof"]);
-    assert_eq!(schema.metadata().get("omitted").map(String::as_str), Some("2"));
+    assert_eq!(schema.metadata().get("left_out").map(String::as_str), Some("2"));
     let mut got = Vec::new();
     for batch in reader {
         let batch = batch.unwrap();
@@ -597,8 +597,8 @@ async fn the_page_does_not_fail_at_the_fuel_a_single_member_passes() {
     let least = least.expect("a single member passes at some fuel up to 2^19");
     let w = serve(lite, |c| c.budget = std::time::Duration::from_secs(120), Some(least * 4)).await;
     let v = w.get(&slice_path(BS, &format!("as_at={D30}&line=*&limit=1000"))).await;
-    assert_eq!(members(&v).len(), 220, "fuel {} per question, 220 questions: {}", least * 4, omitted(&v).0);
-    assert_eq!(omitted(&v).0, 2, "only the two oddities are left out, not members for want of fuel: {v}");
+    assert_eq!(members(&v).len(), 220, "fuel {} per question, 220 questions: {}", least * 4, left_out(&v).0);
+    assert_eq!(left_out(&v).0, 2, "only the two oddities are left out, not members for want of fuel: {v}");
 }
 
 /// The time budget (`DATUMESH_BUDGET_MS`, here 1 ms) cannot make the page fail: it is cut short, `200 ok`, with the
@@ -615,7 +615,7 @@ async fn a_page_the_budget_cuts_short_continues_at_next_and_never_fails() {
         assert!(!members(&v).is_empty(), "at least one member a page, or the walk would not end: {v}");
         first_len.get_or_insert(members(&v).len());
         got.extend(lines_of(&v));
-        left += omitted(&v).0;
+        left += left_out(&v).0;
         pages += 1;
         assert!(pages < 200, "the walk ends");
         match next_path(&v) {
@@ -635,7 +635,7 @@ async fn a_page_the_budget_cuts_short_continues_at_next_and_never_fails() {
 // ---- recorded slices unchanged -----------------------------------------------------------------------------------------
 
 /// The recorded slice of the same world is what it was: its page has exactly `members`, `outcome`, `slice` (and `fn_hash`),
-/// no `omitted`; each member is its cell's answer; its CSV is byte for byte `line,value,tx` and one row each (`tx` the
+/// no `left_out`; each member is its cell's answer; its CSV is byte for byte `line,value,tx` and one row each (`tx` the
 /// publish's, line 3's the correction's); its Arrow has the columns of 0.5.1. Passes today and must keep passing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn recorded_slices_are_unchanged_byte_for_byte() {
@@ -643,7 +643,7 @@ async fn recorded_slices_are_unchanged_byte_for_byte() {
     let v = w.get(&slice_path(LEDGER, &format!("as_at={D30}&line=*"))).await;
     let keys: Vec<&String> = v.as_object().unwrap().keys().collect();
     assert!(keys.iter().all(|k| ["fn_hash", "members", "outcome", "slice"].contains(&k.as_str())), "{keys:?}");
-    assert!(v.get("omitted").is_none() && v.get("next").is_none(), "{v}");
+    assert!(v.get("left_out").is_none() && v.get("next").is_none(), "{v}");
     // the 10 lines with a ledger figure and LFAULT, which has one (7)
     assert_eq!(members(&v).len(), 11, "{v}");
     for m in members(&v) {
@@ -653,7 +653,7 @@ async fn recorded_slices_are_unchanged_byte_for_byte() {
     }
     let (s, h, b) = w.raw(&slice_path(LEDGER, &format!("as_at={D30}&line=*&format=csv"))).await;
     assert_eq!(s, 200);
-    assert!(h.get("x-datumesh-omitted").is_none(), "{h:?}");
+    assert!(h.get("x-datumesh-left-out").is_none(), "{h:?}");
     let mut want = String::from("line,value,tx\r\n");
     for i in 1..=10 {
         let (value, tx) = if i == 3 { ("300".to_string(), T2) } else { (i.to_string(), T1) };
@@ -666,7 +666,7 @@ async fn recorded_slices_are_unchanged_byte_for_byte() {
     let schema = reader.schema();
     let names: Vec<&str> = schema.fields().iter().map(|f| f.name().as_str()).collect();
     assert_eq!(names, ["line", "value", "type", "receipt", "tx", "asof"]);
-    assert!(schema.metadata().get("omitted").is_none(), "{:?}", schema.metadata());
+    assert!(schema.metadata().get("left_out").is_none(), "{:?}", schema.metadata());
     // a stored-slice read twice is the same bytes
     let (_, _, again) = w.raw(&slice_path(LEDGER, &format!("as_at={D30}&line=*&format=arrow"))).await;
     assert_eq!(again, b);

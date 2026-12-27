@@ -1,19 +1,19 @@
-//! GET /slice of a computed method of a class with `extent.from` (DESIGN-object-lists-and-slices.md 4.5 and test block G,
+//! GET /slice of a computed method of a class with `extent.objects_from` (DESIGN-object-lists-and-slices.md 4.5 and test block G,
 //! SPEC 5.6 as the class layer changes it; the implementer's request of 25 Dec, cases B1 to B9). Written before the
 //! source, in the world of `cl_computed_slice.rs` (publish through class files with inline formulas, served on SQLite).
 //!
 //! * A member is the envelope its own `/cell` gives, in key order; an object whose cell has no value is not a member and is
-//!   counted in `omitted` (`{"count": n, "reasons": {..}}`, the member `cl_computed_slice.rs` proposes, provisional).
+//!   counted in `left_out` (`{"count": n, "reasons": {..}}`, the member `cl_computed_slice.rs` proposes, provisional).
 //! * Pages: `limit`, and `next` (a link; the recorded cursor). The first page's `asof` is kept by `next`.
-//! * The objects are the keys of the cells of the `from` methods as of the asof; two methods give each object once.
+//! * The objects are the keys of the cells of the `objects_from` methods as of the asof; two methods give each object once.
 //! * Open arguments: the class keys range over the objects; a further open argument must have an `extent`, and is crossed
 //!   with the objects, the members in the order of 5.6 (the open arguments in ascending NAME order, so a key `c` and an
 //!   argument `b` come as a, b, c). An open argument that is neither is `400` naming `E_FORMULA_UNBOUNDED` and that argument;
-//!   a class without `from`: the same, and the text names `extent.from`.
+//!   a class without `objects_from`: the same, and the text names `extent.objects_from`.
 //!
-//! Not pinned (left to the implementer's reading): the reasons' codes in `omitted`; the budget.
+//! Not pinned (left to the implementer's reading): the reasons' codes in `left_out`; the budget.
 //! Stricter reading: an object recorded after the first page's asof is never in the walk (the publish clock of that test is
-//! after the mesh clock, so it is also absent from any fresh read; the walk's `asof` is what is pinned). `omitted` of each
+//! after the mesh clock, so it is also absent from any fresh read; the walk's `asof` is what is pinned). `left_out` of each
 //! page counts the objects of that page that gave no member, so a walk's counts add up (as `cl_computed_slice.rs` has it);
 //! local's request counts the whole list on each page, which is the implementer's statement for D, not tested here.
 
@@ -62,7 +62,7 @@ fn formula(src: &str, s: &Value) -> Value {
     json!({"formula": src, "signature": s})
 }
 
-/// A class line. `keys` are string keys, `from` the `extent.from` list (none: no `extent`), `parent` a class hash.
+/// A class line. `keys` are string keys, `from` the `extent.objects_from` list (none: no `extent`), `parent` a class hash.
 fn class_line_of(
     name: &str,
     keys: &[&str],
@@ -82,7 +82,7 @@ fn class_line_of(
         d["parent"] = json!(p);
     }
     if !from.is_empty() {
-        d["extent"] = json!({"from": from});
+        d["extent"] = json!({"objects_from": from});
     }
     json!({"class": name, "descriptor": d}).to_string()
 }
@@ -99,7 +99,7 @@ fn cell(class: &str, m: &str, args: &[(&str, &str)], v: &str) -> String {
     cell_line(&format!("{class}/{m}"), &a, ("number", v))
 }
 
-/// The rows world: `rowc` (key `row`), stored `net` and `adj`, `total` = net + adj, `from: [net]`. R01..R09 have a net of
+/// The rows world: `rowc` (key `row`), stored `net` and `adj`, `total` = net + adj, `objects_from: [net]`. R01..R09 have a net of
 /// 10 i; every one but R07 has an adj of 1 (so R07 is an object without a total).
 fn rows_world(label: &str) -> Lite {
     let lite = Lite::new(label);
@@ -139,14 +139,14 @@ fn keys_of(v: &Value, k: &str) -> Vec<String> {
 fn value_of(m: &Value) -> String {
     m["receipt"]["value"].as_str().unwrap().to_string()
 }
-fn omitted(v: &Value) -> u64 {
-    v["omitted"]["count"].as_u64().unwrap_or(0)
+fn left_out(v: &Value) -> u64 {
+    v["left_out"]["count"].as_u64().unwrap_or(0)
 }
 fn next_path(v: &Value) -> Option<String> {
     v["next"].as_str().map(|n| n.replacen(&format!("https://{HOST}"), "", 1))
 }
 
-/// Walk a slice by `next`: the members' keys per page, and each page's `omitted` count.
+/// Walk a slice by `next`: the members' keys per page, and each page's `left_out` count.
 async fn walk(m: &Served, first: &str, key: &str) -> (Vec<Vec<String>>, Vec<u64>) {
     let (mut pages, mut left) = (Vec::new(), Vec::new());
     let mut path = first.to_string();
@@ -154,7 +154,7 @@ async fn walk(m: &Served, first: &str, key: &str) -> (Vec<Vec<String>>, Vec<u64>
         let v = m.get(&path).await;
         assert_eq!(v["outcome"], "ok", "{v}");
         pages.push(keys_of(&v, key));
-        left.push(omitted(&v));
+        left.push(left_out(&v));
         match next_path(&v) {
             Some(n) => path = n,
             None => return (pages, left),
@@ -165,16 +165,16 @@ async fn walk(m: &Served, first: &str, key: &str) -> (Vec<Vec<String>>, Vec<u64>
 
 // ---- B1 -------------------------------------------------------------------------------------------------------------------
 
-/// Members in key order, each the envelope of its own `/cell`; R07 has no total: not a member, counted in `omitted`.
+/// Members in key order, each the envelope of its own `/cell`; R07 has no total: not a member, counted in `left_out`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn b1_members_are_cells_and_an_object_without_a_value_is_omitted() {
+async fn b1_members_are_cells_and_an_object_without_a_value_is_left_out() {
     let m = build_served(rows_world("cs-b1"), None, |_| {}).await;
     let c = shop("rowc");
     let v = m.get(&slice(&c, "total", "row=*")).await;
     assert_eq!(v["outcome"], "ok", "{v}");
     let want: Vec<String> = (1..=9).filter(|i| *i != 7).map(id).collect();
     assert_eq!(keys_of(&v, "row"), want);
-    assert_eq!(omitted(&v), 1, "R07 is an object with no value: {v}");
+    assert_eq!(left_out(&v), 1, "R07 is an object with no value: {v}");
     for mem in members(&v) {
         let cellv = m.get(&format!("/cell/{c}/total?row={}", arg_of(mem, "row"))).await;
         assert_eq!(mem["receipt"], cellv["receipt"], "{mem}");
@@ -186,8 +186,8 @@ async fn b1_members_are_cells_and_an_object_without_a_value_is_omitted() {
 
 // ---- B2 -------------------------------------------------------------------------------------------------------------------
 
-/// Limits 1, 2 and 3 walked by `next` give the unpaged list; the pages' `omitted` counts add up to the whole list's; a cursor at an
-/// object that goes away (its only `from` cell withdrawn after the first page) goes on after it.
+/// Limits 1, 2 and 3 walked by `next` give the unpaged list; the pages' `left_out` counts add up to the whole list's; a cursor at an
+/// object that goes away (its only `objects_from` cell withdrawn after the first page) goes on after it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn b2_pages_walk_to_the_unpaged_list() {
     let m = build_served(rows_world("cs-b2"), None, |_| {}).await;
@@ -252,7 +252,7 @@ async fn b3_asof_and_an_object_recorded_during_a_walk() {
 
 // ---- B4 -------------------------------------------------------------------------------------------------------------------
 
-/// Two methods in `from` that overlap: each object once, in key order; 90 objects, so a second store page is read.
+/// Two methods in `objects_from` that overlap: each object once, in key order; 90 objects, so a second store page is read.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn b4_two_from_methods_overlap_and_the_list_is_longer_than_a_store_page() {
     let lite = Lite::new("cs-b4");
@@ -368,7 +368,7 @@ async fn b6_a_further_argument_with_an_extent_is_crossed_in_name_order() {
 // ---- B7 -------------------------------------------------------------------------------------------------------------------
 
 /// An open argument that is neither a key nor has an extent: 400, `E_FORMULA_UNBOUNDED`, naming that argument; a class
-/// without `from`: the same and the text names `extent.from`.
+/// without `from`: the same and the text names `extent.objects_from`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn b7_unbounded_arguments_are_refused_with_what_to_do() {
     let lite = Lite::new("cs-b7");
@@ -394,12 +394,12 @@ async fn b7_unbounded_arguments_are_refused_with_what_to_do() {
     let (s2, b2) = m.raw(&slice(&c2, "t", "row=*")).await;
     let t2 = String::from_utf8_lossy(&b2).into_owned();
     assert_eq!(s2, 400, "{t2}");
-    assert!(t2.contains("E_FORMULA_UNBOUNDED") && t2.contains("extent.from"), "{t2}");
+    assert!(t2.contains("E_FORMULA_UNBOUNDED") && t2.contains("extent.objects_from"), "{t2}");
 }
 
 // ---- B8 -------------------------------------------------------------------------------------------------------------------
 
-/// `from` naming an inherited method (read as `D/x`); CSV and Arrow of the rows slice carry the members and the count left out.
+/// `objects_from` naming an inherited method (read as `D/x`); CSV and Arrow of the rows slice carry the members and the count left out.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn b8_an_inherited_list_method_and_csv_and_arrow() {
     let lite = rows_world("cs-b8");
@@ -440,7 +440,7 @@ fn object_id(class: &str, class_hash: &str, key: &str) -> String {
     .unwrap()
 }
 
-/// The describe index of a class with `from`: `/describe/<object id>` and `/describe/<short id>` answer for an object recorded
+/// The describe index of a class with `objects_from`: `/describe/<object id>` and `/describe/<short id>` answer for an object recorded
 /// in the first method alone (`ka`) and one recorded in the second alone (`kb`), as the object; an id no list holds is unknown
 /// (404). The index is built in the background: until the first build the answer is 503 (Retry-After), so the test waits.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

@@ -1,9 +1,9 @@
 //! The class layer, piece 3: late binding and `super` through a class file (SPEC 16.3 "An override reaches the parent's
-//! formulas", 16.2 step 4, 16.8 `rebuilt_from`), written from `ANSWER-super-follows-the-override.md` and the coordinator's
+//! formulas", 16.2 step 4, 16.8 `from_parent`), written from `ANSWER-super-follows-the-override.md` and the coordinator's
 //! rulings of 25 Dec, before the implementation. Only existing entry points are used: `publish` of a class line with inline
 //! formula sources (K7), `/cell`, `/describe`, `datumesh_core::verify` as `classes_requests.rs` uses it.
 //!
-//! Assumptions (provisional): a class answer carries a top-level `rebuilt_from` ({"a": "<P>/a", "super_a": "<P>/a"}), method
+//! Assumptions (provisional): a class answer carries a top-level `from_parent` ({"a": "<P>/a", "super_a": "<P>/a"}), method
 //! entries gain no member; a refusal's text carries the code (`E_CLASS_METHOD`, `E_CLASS_FINAL`, `E_CLASS_MEMBER`); the
 //! public-tests rule is not applied (these files are published with `publish`, not `publish_stored_checked`), so whether
 //! rebuilt methods need tests is not pinned here.
@@ -311,7 +311,7 @@ async fn the_receipts_of_rebuilt_methods_verify() {
     }
 }
 
-/// `describe` of the class: a top-level `rebuilt_from` ({"a": base/a, ...}, 16.8), and the method entries gain no member
+/// `describe` of the class: a top-level `from_parent` ({"a": base/a, ...}, 16.8), and the method entries gain no member
 /// (released clients refuse an unknown member there). The parent's describe has none. A second publish of the same class
 /// line changes nothing and gives the same class hash.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -330,7 +330,7 @@ async fn describe_names_where_a_rebuilt_method_came_from() {
     let m = build_served(lite, None, |_| {}).await;
     let d = ask(&m, &describe_path(&s)).await;
     assert_eq!(d.status, 200, "{}", d.text);
-    let rf = &d.v["rebuilt_from"];
+    let rf = &d.v["from_parent"];
     assert_eq!(rf["super_a"], json!(format!("{base}/a")), "{}", d.text);
     // c reads a, which S writes: rebuilt; none reads nothing overridden: absent (below)
     assert_eq!(rf["c"], json!(format!("{base}/c")));
@@ -340,7 +340,7 @@ async fn describe_names_where_a_rebuilt_method_came_from() {
     let members = |e: &Value| -> Vec<String> { e.as_object().unwrap().keys().cloned().collect() };
     assert_eq!(members(&methods["c"]), members(&methods["none"]), "no `from` or any other member on a method entry");
     let pd = ask(&m, &describe_path(&base)).await;
-    assert!(pd.v.get("rebuilt_from").is_none(), "{}", pd.text);
+    assert!(pd.v.get("from_parent").is_none(), "{}", pd.text);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -395,7 +395,7 @@ fn a_final_parent_refuses_a_rebuilt_method_that_is_not_open() {
         .unwrap_or_else(|e| panic!("a, b and c open: {e}"));
 }
 
-/// A subclass that overrides nothing any formula reads rebuilds nothing: no `rebuilt_from`, no new function, the parent's
+/// A subclass that overrides nothing any formula reads rebuilds nothing: no `from_parent`, no new function, the parent's
 /// hashes in the class (guard on the "unchanged" rule; passes today).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_subclass_without_an_override_of_a_read_method_rebuilds_nothing() {
@@ -408,7 +408,7 @@ async fn a_subclass_without_an_override_of_a_read_method_rebuilds_nothing() {
     is(&a, "20");
     assert_eq!(a.cell_id(), get(&m, &format!("{base}(A).a()")).await.cell_id());
     let sd = ask(&m, &describe_path(&s)).await;
-    assert!(sd.v.get("rebuilt_from").is_none(), "{}", sd.text);
+    assert!(sd.v.get("from_parent").is_none(), "{}", sd.text);
 }
 
 /// A parent's recursive method written with its full name: `fact(n) = if n <= 1 then this.b() else n * base/fact(sku: sku,
