@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use datumesh_core::json::{self, Value};
 use datumesh_core::{
     keys_from_response, verify, CellRef, ClassDescriptor, ErrorCode, FunctionDescriptor, KeyDoc, Keys, Receipt,
-    SigningKey,
+    SigningKey, Stopped,
 };
 use datumesh_engine::{Answer, Clock, Engine, EngineError, ManifestPolicy, Runtime, SystemClock};
 use datumesh_formula::runtime::FormulaRuntime;
@@ -837,6 +837,13 @@ impl Bindings for Inner {
                 Ok(datumesh_core::Scalar::String(k)) => Ok(Some(k)),
                 _ => Ok(None),
             },
+            // The link stopped: the request is answered with that stop.
+            Ok(Answer::Stopped(s)) => {
+                if let Some(said) = said_of(&s) {
+                    crate::call::set_stop(said);
+                }
+                Ok(None)
+            }
             Err(EngineError::Store(_) | EngineError::InputUnavailable { .. }) => Err(ErrorCode::InputUnavailable),
             _ => Ok(None),
         }
@@ -863,6 +870,12 @@ impl Bindings for Inner {
             // The lookup cell is withdrawn (R1, SPEC 16.7): the label is not_covered with the reason, no receipt.
             Ok(Answer::Withdrawn { reason, .. }) => {
                 crate::call::set_label_withdrawn(reason);
+                Ok(None)
+            }
+            Ok(Answer::Stopped(s)) => {
+                if let Some(said) = said_of(&s) {
+                    crate::call::set_stop(said);
+                }
                 Ok(None)
             }
             Err(EngineError::Store(_) | EngineError::InputUnavailable { .. }) => Err(ErrorCode::InputUnavailable),
@@ -1050,6 +1063,16 @@ fn read_cell(engine: &Engine, cell: &datumesh_core::Cell, asof: &str, current: b
     }
 }
 
+/// What the envelope says of a cell that stopped (5.5): the text, and the call of the cell whose own formula stopped; or what
+/// the other mesh said, as it said it. `None` for a text no envelope carries, which the engine does not answer.
+pub(crate) fn said_of(s: &datumesh_engine::Stopped) -> Option<Stopped> {
+    if let Some(said) = &s.said {
+        return Some(said.clone());
+    }
+    let said = Stopped::new(&s.text).ok()?;
+    said.with_cell(&call::canonical_call(&s.cell.function_name(), &s.cell.args)).ok()
+}
+
 /// The engine's error as an envelope code (the engine's table, "For the HTTP layer").
 pub(crate) fn engine_code(e: &EngineError) -> (bool, ErrorCode) {
     match e {
@@ -1201,6 +1224,18 @@ impl Inner {
 
     /// The reply to a request the call parser rejected.
     pub(crate) fn rejection(&self, r: Rejection, asof: Option<&str>) -> Reply {
+        self.rejection_to(r, asof, None)
+    }
+
+    /// As [`Inner::rejection`], for `principal`.
+    pub(crate) fn rejection_to(&self, r: Rejection, asof: Option<&str>, principal: Option<&Principal>) -> Reply {
+        // A cell read to resolve the request (a chain's link, a lookup) stopped.
+        if let (Rejection::Error(ErrorCode::NameUnbound), Some(said)) = (r, crate::call::take_stop()) {
+            let (said, by_reader) = self.told_to(said, principal);
+            let max_age = self.config.ttl.latest_max_age.as_secs();
+            let cache = if by_reader { Cache::Private } else { Cache::Public(max_age) };
+            return envelope::answer_reply(&datumesh_core::Answer::stopped(said), cache);
+        }
         match r {
             Rejection::BadRequest(c) => envelope::bad_request_reply(c),
             Rejection::NotCovered => {
@@ -1248,6 +1283,44 @@ impl Inner {
                 (Some(envelope::answer_reply(&a, Cache::Private)), true)
             }
         }
+    }
+
+    /// What a stop says to this reader (5.5): without its cell when the answer to that cell would be a refusal for them. The
+    /// configured rules alone decide it, nothing is evaluated. Also whether it depends on who asks.
+    pub(crate) fn told_to(&self, mut said: Stopped, principal: Option<&Principal>) -> (Stopped, bool) {
+        let name = said.cell.as_deref().and_then(|c| c.split(['(', '@']).next()).unwrap_or_default();
+        let (refused, by_reader) = match self.config.policy.rule(name) {
+            None => (false, false),
+            Some(Rule::Principals(ps)) => (!principal.is_some_and(|p| ps.contains(&p.id)), true),
+            Some(Rule::Price { .. }) => (true, false),
+        };
+        if refused {
+            said.cell = None;
+        }
+        (said, by_reader)
+    }
+
+    /// A job's kept reply for `principal`, who need not be the one it was made for: a stop loses the cell that this reader may
+    /// not receive.
+    pub(crate) fn kept_for(&self, mut reply: Reply, principal: Option<&Principal>) -> Reply {
+        if self.config.policy.rules.is_empty() || reply.status != 404 {
+            return reply;
+        }
+        let Ok(Value::Object(mut members)) = json::parse(&reply.body) else { return reply };
+        let said = members.iter().find(|(k, _)| k == "stop").and_then(|(_, stop)| {
+            let (text, cell) = (stop.get("text")?.as_str()?, stop.get("cell")?.as_str()?);
+            Stopped::new(text).and_then(|s| s.with_cell(cell)).ok()
+        });
+        let Some(said) = said else { return reply };
+        if self.told_to(said, principal).0.cell.is_none() {
+            for (k, stop) in members.iter_mut() {
+                if let ("stop", Value::Object(m)) = (k.as_str(), stop) {
+                    m.retain(|(k, _)| k != "cell");
+                }
+            }
+            reply.body = Value::Object(members).to_jcs().into();
+        }
+        reply
     }
 
     /// Answers a `/cell` request (blocking; no budget: see [`Mesh::cell`]). `on_target` is
@@ -1298,15 +1371,15 @@ impl Inner {
                 }
                 return self.rejection(Rejection::BadRequest(code), None);
             }
-            Err(r) => return self.rejection(r, None),
+            Err(r) => return self.rejection_to(r, None, principal),
         };
         on_target(&target);
         let (refused, private) = self.policy(&target, principal);
         let reply = match refused {
             Some(r) => r,
             None => match self.reused(&target) {
-                Some(r) => return r,
-                None => self.answer_target(&target, now, private, link),
+                Some(r) => return self.kept_for(r, principal),
+                None => self.answer_target(&target, now, principal, private, link),
             },
         };
         // What the request resolved is per request: the answers are built from cached bytes.
@@ -1333,8 +1406,15 @@ impl Inner {
         }
     }
 
-    /// Answers a resolved target as of its asof (or `now`).
-    pub(crate) fn answer_target(&self, target: &Target, now: &str, private: bool, link: bool) -> Reply {
+    /// Answers a resolved target as of its asof (or `now`), for `principal`.
+    pub(crate) fn answer_target(
+        &self,
+        target: &Target,
+        now: &str,
+        principal: Option<&Principal>,
+        private: bool,
+        link: bool,
+    ) -> Reply {
         let a = target.asof().unwrap_or(now);
         let stored = target.bound.descriptor.lang == "stored";
         let local = stored && !self.foreign.is_foreign(&target.cell.ns);
@@ -1349,13 +1429,13 @@ impl Inner {
             }
         }
         if let Err(e) = self.foreign.prepare(&target.cell, stored, target.asof()) {
-            return self.unavailable(target, e);
+            return self.unavailable(target, e, principal);
         }
         // Since 0.2.1: before computing another mesh's function, its publisher's key document
         // (its declarations, SPEC 8.5), fetched again after its TTL.
         if !stored {
             if let Err(e) = self.foreign.ensure_publisher(&target.cell.ns) {
-                return self.unavailable(target, e);
+                return self.unavailable(target, e, principal);
             }
         }
         let mut attempt = 0;
@@ -1413,7 +1493,7 @@ impl Inner {
                                 continue;
                             }
                             Ok(false) => {}
-                            Err(e) => return self.unavailable(target, e),
+                            Err(e) => return self.unavailable(target, e, principal),
                         }
                     }
                     if local && target.asof().is_none() {
@@ -1446,12 +1526,25 @@ impl Inner {
                     }
                     reply
                 }
-                Ok(Answer::NotCovered { fault }) => {
-                    let mut ans =
-                        envelope::with_fn_hash(datumesh_core::Answer::not_covered(), Some(&target.bound.fn_hash));
-                    if let Some(f) = fault {
-                        ans = ans.with_fault(f);
-                    }
+                Ok(r @ (Answer::NotCovered { .. } | Answer::Stopped(_))) => {
+                    let (ans, by_reader) = match r {
+                        Answer::Stopped(s) => {
+                            let Some(said) = said_of(&s) else {
+                                return envelope::error_answer_reply(
+                                    ErrorCode::EvalUnavailable,
+                                    Some(&target.bound.fn_hash),
+                                );
+                            };
+                            let (said, by_reader) = self.told_to(said, principal);
+                            (datumesh_core::Answer::stopped(said), by_reader)
+                        }
+                        Answer::NotCovered { fault: Some(f) } => {
+                            (datumesh_core::Answer::not_covered().with_fault(f), false)
+                        }
+                        _ => (datumesh_core::Answer::not_covered(), false),
+                    };
+                    let private = private || by_reader;
+                    let ans = envelope::with_fn_hash(ans, Some(&target.bound.fn_hash));
                     let mut reply = envelope::answer_reply(&ans, Cache::Public(0));
                     self.cache_rules(&mut reply, target, a, now, private, link);
                     if target.asof().is_some() {
@@ -1487,7 +1580,7 @@ impl Inner {
                             }
                             other => other.to_string(),
                         };
-                        return self.unavailable(target, ForeignError { code, detail });
+                        return self.unavailable(target, ForeignError { code, detail }, principal);
                     }
                     if bad {
                         envelope::bad_request_reply(code)
@@ -1496,7 +1589,7 @@ impl Inner {
                         // stale answer in its place (second review B3).
                         envelope::error_answer_reply(code, Some(&target.bound.fn_hash))
                     } else if code == ErrorCode::InputUnavailable {
-                        self.unavailable(target, ForeignError { code, detail: e.to_string() })
+                        self.unavailable(target, ForeignError { code, detail: e.to_string() }, principal)
                     } else {
                         envelope::error_answer_reply(code, Some(&target.bound.fn_hash))
                     }
@@ -1539,7 +1632,12 @@ impl Inner {
 
     /// The answer when something the mesh depends on failed: `stale` with the last receipt
     /// it served for the cell, when it has one that answers the request; else `error`.
-    fn unavailable(&self, target: &Target, e: ForeignError) -> Reply {
+    fn unavailable(&self, target: &Target, e: ForeignError, principal: Option<&Principal>) -> Reply {
+        // The other mesh was reached, and says that its cell stopped: that is the answer, never the last receipt (15.12).
+        if let Some(said) = crate::foreign::take_stopped() {
+            let a = datumesh_core::Answer::stopped(self.told_to(said, principal).0);
+            return envelope::answer_reply(&envelope::with_fn_hash(a, Some(&target.bound.fn_hash)), Cache::NoStore);
+        }
         tracing::info!(target: "datumesh_http", code = e.code.as_str(), detail = %e.detail, "unavailable");
         // A suspended namespace (9.9, 5.5): the import is refused, so `not_covered` with its error,
         // and not the last receipt served (a cell served before is served as before, not imported).

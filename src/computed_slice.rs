@@ -9,7 +9,9 @@
 //! is no `next`), so the counts of a walk add up to the whole list's. It is absent when none was left out. (datumesh-local's
 //! `get` evaluates the whole list for its summary, and its `left_out` counts the whole list.) CSV carries it as the headers
 //! `x-datumesh-left-out` (the count) and `x-datumesh-left-out-reasons`, Arrow as the schema metadata `left_out` and
-//! `left_out_reasons`.
+//! `left_out_reasons`. With the reason `E_FORMULA_STOP` it has `stops` too (15.12, provisional): the texts of the ids that
+//! stopped, and how many gave each; in CSV `x-datumesh-left-out-stops`, in Arrow `left_out_stops`, both as JSON (the header in
+//! ASCII, other characters as `\uXXXX`).
 //!
 //! **What a page costs.** Over an `extent`: nothing is read for the ids. Over a class's objects: the class as bound at the
 //! instant (its binding, its descriptor and its parents'), then for each method the class lists, one page of the store's
@@ -48,20 +50,43 @@ const LOOK_AHEAD: usize = 256;
 /// The time those ids may take together, after the budget.
 const GRACE: Duration = Duration::from_secs(1);
 
-/// The ids that gave no member, by reason: core's [`LeftOut`] once there is one.
-type Reasons = BTreeMap<String, u64>;
+/// The ids that gave no member, by reason, and the texts of those that stopped: core's [`LeftOut`] once there is one.
+#[derive(Default)]
+struct Reasons {
+    reasons: BTreeMap<String, u64>,
+    stops: BTreeMap<String, u64>,
+}
 
 /// Adds what `from` counted to `to`, and empties it.
 fn move_reasons(to: &mut Reasons, from: &mut Reasons) {
-    for (k, n) in std::mem::take(from) {
-        *to.entry(k).or_default() += n;
+    let from = std::mem::take(from);
+    for (k, n) in from.reasons {
+        *to.reasons.entry(k).or_default() += n;
+    }
+    for (k, n) in from.stops {
+        *to.stops.entry(k).or_default() += n;
     }
 }
 
-/// `left_out` in the CSV and Arrow forms: the reasons as JSON and as a header's text.
-fn reasons_json(o: &LeftOut) -> String {
-    let v = Value::Object(o.reasons.iter().map(|(k, n)| (k.clone(), envelope::num(*n))).collect());
+/// `left_out` in the CSV and Arrow forms: the reasons (or the stops) as JSON, and as a header's text.
+fn counts_json(of: &BTreeMap<String, u64>) -> String {
+    let v = Value::Object(of.iter().map(|(k, n)| (k.clone(), envelope::num(*n))).collect());
     String::from_utf8(v.to_jcs()).unwrap_or_default()
+}
+
+/// JSON text as a header may carry it: what is not visible ASCII as `\uXXXX`.
+fn ascii_json(json: &str) -> String {
+    let mut out = String::with_capacity(json.len());
+    for c in json.chars() {
+        if (' '..='~').contains(&c) {
+            out.push(c);
+        } else {
+            for unit in c.encode_utf16(&mut [0; 2]) {
+                out.push_str(&format!("\\u{unit:04x}"));
+            }
+        }
+    }
+    out
 }
 
 fn reasons_text(o: &LeftOut) -> String {
@@ -217,15 +242,15 @@ struct Walk {
 /// The envelope of one member's answer read back: the member, or why there is none.
 enum One {
     Member(Box<Member>),
-    /// The reason, and whether it may pass.
-    None(String, bool),
+    /// The reason, the text when it stopped, and whether it may pass.
+    None(String, Option<String>, bool),
 }
 
 impl Inner {
     /// One id of the slice, answered as `/cell` answers it.
     fn slice_member(&self, target: &Target, now: &str) -> One {
-        let reply = self.answer_target(target, now, false, false);
-        let Ok(v) = json::parse(&reply.body) else { return One::None("E_EVAL_UNAVAILABLE".into(), true) };
+        let reply = self.answer_target(target, now, None, false, false);
+        let Ok(v) = json::parse(&reply.body) else { return One::None("E_EVAL_UNAVAILABLE".into(), None, true) };
         let text = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
         let outcome = text("outcome").unwrap_or_default();
         if matches!(outcome.as_str(), "ok" | "stale") {
@@ -233,7 +258,7 @@ impl Inner {
                 .get("receipt")
                 .and_then(|r| Receipt::from_json(&r.to_jcs()).ok())
                 .and_then(|r| self.receipt_info(&crate::publish::receipt_json(&r)));
-            let Some(info) = info else { return One::None("E_EVAL_UNAVAILABLE".into(), true) };
+            let Some(info) = info else { return One::None("E_EVAL_UNAVAILABLE".into(), None, true) };
             let answer = if outcome == "stale" {
                 let age = v.get("age_seconds").and_then(Value::as_number_text).and_then(|t| t.parse().ok());
                 Answer::stale(info.parsed.clone(), info.trust, age.unwrap_or(0))
@@ -244,7 +269,8 @@ impl Inner {
             return One::Member(Box::new(Member { info, answer }));
         }
         let passing = reply.status >= 500;
-        One::None(text("fault").or_else(|| text("error")).unwrap_or(outcome), passing)
+        let stop = v.get("stop").and_then(|s| s.get("text")).and_then(Value::as_str).map(str::to_string);
+        One::None(text("fault").or_else(|| text("error")).unwrap_or(outcome), stop, passing)
     }
 
     /// The ids from `from` on, until the page has `n` members, the budget has passed, or the list ends. An id with no
@@ -253,7 +279,7 @@ impl Inner {
         let started = Instant::now();
         let mut w = Walk::default();
         // The ids with no value since the last member, and whether one of them may pass.
-        let mut tail = Reasons::new();
+        let mut tail = Reasons::default();
         let mut tail_passing = false;
         let mut late_tries = 0;
         let key = |args: &Args| -> Vec<Scalar> {
@@ -289,8 +315,11 @@ impl Inner {
                     w.passing |= std::mem::take(&mut tail_passing);
                     last = tried.clone();
                 }
-                One::None(why, passing) => {
-                    *tail.entry(why).or_default() += 1;
+                One::None(why, stop, passing) => {
+                    *tail.reasons.entry(why).or_default() += 1;
+                    if let Some(text) = stop {
+                        *tail.stops.entry(text).or_default() += 1;
+                    }
                     tail_passing |= passing;
                 }
             }
@@ -350,7 +379,8 @@ impl Inner {
             Err(code) => return envelope::error_reply(code).into(),
         };
         // Never a page that hides what it left out: a reason core does not know fails the answer.
-        let left_out = match (!w.left_out.is_empty()).then(|| LeftOut::new(w.left_out)).transpose() {
+        let Reasons { reasons, stops } = w.left_out;
+        let left_out = match (!reasons.is_empty()).then(|| LeftOut::with_stops(reasons, stops)).transpose() {
             Ok(o) => o,
             Err(e) => {
                 tracing::warn!(target: "datumesh_http", error = %e, "left_out");
@@ -385,6 +415,9 @@ impl Inner {
         if let Some(o) = &left_out {
             headers.push(("x-datumesh-left-out", o.count.to_string()));
             headers.push(("x-datumesh-left-out-reasons", reasons_text(o)));
+            if !o.stops.is_empty() {
+                headers.push(("x-datumesh-left-out-stops", ascii_json(&counts_json(&o.stops))));
+            }
         }
         if more {
             headers.push(("x-datumesh-truncated", "true".to_string()));
@@ -395,7 +428,10 @@ impl Inner {
             let mut extra = Vec::new();
             if let Some(o) = &left_out {
                 extra.push(("left_out".to_string(), o.count.to_string()));
-                extra.push(("left_out_reasons".to_string(), reasons_json(o)));
+                extra.push(("left_out_reasons".to_string(), counts_json(&o.reasons)));
+                if !o.stops.is_empty() {
+                    extra.push(("left_out_stops".to_string(), counts_json(&o.stops)));
+                }
             }
             if more {
                 extra.push(("truncated".to_string(), "true".to_string()));

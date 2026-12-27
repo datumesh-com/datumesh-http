@@ -18,13 +18,14 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use datumesh_core::json::{self, Value};
-use datumesh_core::{Answer, ErrorCode, Fault, Receipt, Scalar, Slice, Type};
+use datumesh_core::{Answer, ErrorCode, Fault, Receipt, Scalar, Slice, Stopped, Type};
 use datumesh_formula::definition::{add_object_lists, Callees};
 use datumesh_formula::eval::{self, Args, Binding, CellKey, PatternArg, SliceKey, Stop, Version, World};
 use datumesh_formula::{check_descriptor, define, read_names, Code, Compiled, Env, Function, Signature};
 use datumesh_store::Store;
 
 use crate::apikeys::Principal;
+use crate::call::canonical_call;
 use crate::config::Rule;
 use crate::envelope::{self, Cache, Reply};
 use crate::mesh::Inner;
@@ -92,6 +93,12 @@ pub(crate) struct Run<'a> {
     /// The members of each stored slice this run has read, by slice key and hash (7a (iii)); fuel is still charged on
     /// every read.
     members: HashMap<String, Vec<(Args, Version)>>,
+    /// The text of the evaluated body's own `stop`, until its evaluation ends.
+    said: Option<String>,
+    /// The stop of a cell read, with its call (15.12).
+    stop: Option<Stopped>,
+    /// Whether the functions of the slices asked about can stop.
+    stops: HashMap<String, bool>,
 }
 
 /// The call of a cell: `<name>(<arg>: <literal>, ...)`, as a formula writes it.
@@ -139,6 +146,9 @@ impl<'a> Run<'a> {
             lineage: Vec::new(),
             seen: HashSet::new(),
             members: HashMap::new(),
+            said: None,
+            stop: None,
+            stops: HashMap::new(),
         }
     }
 
@@ -393,6 +403,10 @@ impl Run<'_> {
         let r = eval::evaluate(c, &b.function, &cell.args, &t, self);
         self.depth -= 1;
         self.stack.pop();
+        if let (Some(text), Err(Stop::Code(Code::Stop))) = (self.said.take(), &r) {
+            let call = canonical_call(&cell.name, &testrun::core_args(&cell.args));
+            self.stop = Stopped::new(&text).and_then(|s| s.with_cell(&call)).ok();
+        }
         let out = r?;
         let mut stored = None;
         if let Some(v) = self.store.computed_asof(&id, &t).map_err(|e| Stop::World(store_err(e)))? {
@@ -409,15 +423,41 @@ impl Run<'_> {
         Ok(Some(Version { value: out.value, receipt_hash: receipt.unwrap_or_default(), tx: t.clone(), asof: t }))
     }
 
-    /// The cells `cells` of a computed function's slice, each evaluated, each with a value.
+    /// The cells `cells` of a computed function's slice, each evaluated, each with a value. One that stopped ends the read;
+    /// where the function can stop, no other without a value does until all are seen (15.12).
     fn each(&mut self, slice: &SliceKey, cells: &[Args]) -> Result<Vec<(Args, Version)>, Stop<CalcError>> {
         let mut out = Vec::with_capacity(cells.len());
+        let mut absent = false;
         for args in cells {
             let key = CellKey { name: slice.name.clone(), args: args.clone() };
-            let Some(v) = self.read(&key, None)? else { return Err(Stop::Code(Code::Absent)) };
-            out.push((args.clone(), v));
+            let fault = match self.read(&key, None) {
+                Ok(Some(v)) => {
+                    out.push((args.clone(), v));
+                    continue;
+                }
+                Ok(None) => Code::Absent,
+                Err(Stop::Code(c)) if !c.is_mesh_failure() && c != Code::Stop => c,
+                Err(e) => return Err(e),
+            };
+            if !absent && !self.can_stop(&slice.name).map_err(Stop::World)? {
+                return Err(Stop::Code(fault));
+            }
+            absent = true;
+        }
+        if absent {
+            return Err(Stop::Code(Code::Absent));
         }
         Ok(out)
+    }
+
+    /// Whether the function `name` can stop, asked once.
+    fn can_stop(&mut self, name: &str) -> Result<bool, CalcError> {
+        if let Some(known) = self.stops.get(name) {
+            return Ok(*known);
+        }
+        let can = testrun::can_stop(self.store, &self.overlay, name, &self.asof).map_err(CalcError::Store)?;
+        self.stops.insert(name.to_string(), can);
+        Ok(can)
     }
 }
 
@@ -554,6 +594,10 @@ impl World for Run<'_> {
 
     fn asof(&mut self) -> Result<String, Stop<CalcError>> {
         Ok(self.asof.clone())
+    }
+
+    fn stopped(&mut self, text: &str) {
+        self.said = Some(text.to_string());
     }
 
     fn blob(&mut self, sha256: &str, length: u64) -> Result<Option<Vec<u8>>, Stop<CalcError>> {
@@ -755,6 +799,20 @@ impl Inner {
                     .collect();
                 out.push(("lineage".into(), Value::Array(lineage)));
                 Reply::json(200, Value::Object(out).to_jcs(), Cache::NoStore)
+            }
+            Err(Stop::Code(Code::Stop)) => {
+                // The formula asked is no cell: its own stop has the text alone.
+                let said = match run.said.take() {
+                    Some(text) => Stopped::new(&text).ok(),
+                    None => run.stop.take(),
+                };
+                match said {
+                    Some(said) => {
+                        let a = Answer::stopped(self.told_to(said, principal).0);
+                        envelope::answer_reply(&a, Cache::NoStore)
+                    }
+                    None => envelope::error_reply(ErrorCode::EvalUnavailable),
+                }
             }
             Err(Stop::Code(c)) => code_reply(c),
             Err(Stop::World(e)) => match e {

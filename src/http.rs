@@ -228,7 +228,7 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
         (status = 400, description = "`bad_request`", content_type = "application/json"),
         (status = 402, description = "`payment_required`", content_type = "application/json"),
         (status = 403, description = "`unlicensed`", content_type = "application/json"),
-        (status = 404, description = "`not_covered` (with `fault` when the evaluation faulted)", content_type = "application/json"),
+        (status = 404, description = "`not_covered` (with `fault` when the evaluation faulted, and with `E_FORMULA_STOP` also `stop`, `{text, cell?}`: why there is no value; provisional)", content_type = "application/json"),
         (status = 406, description = "the Accept header excludes JSON"),
         (status = 429, description = "`rate_limited`, with `Retry-After`", content_type = "application/json"),
         (status = 500, description = "`error`", content_type = "application/json"),
@@ -742,7 +742,7 @@ impl Inner {
 /// The members of a slice.
 #[utoipa::path(get, path = "/slice/{cell}",
     params(
-        ("cell" = String, Path, description = "A slice: a cell URI's rest or a call with `*` for open arguments, of a stored function or of a computed method whose definition lists the ids of those arguments (`extent`; ids with no value are left out and counted in `left_out`); `?asof=`, `limit=` (JSON, default 1,000, at most 10,000), `after=` (the cursor of the previous page)."),
+        ("cell" = String, Path, description = "A slice: a cell URI's rest or a call with `*` for open arguments, of a stored function or of a computed method whose definition lists the ids of those arguments (`extent`; ids with no value are left out and counted in `left_out`, whose `stops` gives the texts of those that stopped, provisional); `?asof=`, `limit=` (JSON, default 1,000, at most 10,000), `after=` (the cursor of the previous page)."),
     ),
     responses(
         (status = 200, description = "JSON page of members, or with `Accept: application/vnd.apache.arrow.stream` an Arrow IPC stream", content_type = "application/json"),
@@ -1176,7 +1176,7 @@ fn hex(s: &str) -> Option<Vec<u8>> {
     ))]
 async fn job(State(mesh): State<Mesh>, Path(id): Path<String>, headers: HeaderMap, req: Request) -> Response {
     let inner = mesh.inner.clone();
-    let (client, _) = match who(&inner, &headers, peer_of(&req)) {
+    let (client, principal) = match who(&inner, &headers, peer_of(&req)) {
         Ok(x) => x,
         Err(r) => return to_response(r),
     };
@@ -1190,7 +1190,7 @@ async fn job(State(mesh): State<Mesh>, Path(id): Path<String>, headers: HeaderMa
     }
     match inner.jobs.poll(&id) {
         Poll::Unknown => unknown(),
-        Poll::Done(r) => to_response(r),
+        Poll::Done(r) => to_response(inner.kept_for(r, principal.as_ref())),
         Poll::Running(request, elapsed) => {
             let poll = format!("{}/jobs/{id}", inner.config.origin());
             match Pending::new(&id, inner.jobs.estimate(elapsed), &poll, request) {
@@ -1596,7 +1596,7 @@ const LISTS_MISSED: &str = "datumesh-lists-missed";
     responses(
         (status = 200, description = "`scenario`: `{asof, cell, overrides, type, value[, solved]}`, no receipt; with `cells`, a list of `{envelope, request, status}` in the order asked, with `lists_missed` (provisional) when a figure reads a list that the overrides do not reach", content_type = "application/json"),
         (status = 400, description = "`bad_request`", content_type = "application/json"),
-        (status = 404, description = "`not_covered`, with `fault` when the scenario faulted or has no solution", content_type = "application/json"),
+        (status = 404, description = "`not_covered`, with `fault` when the scenario faulted or has no solution, and `stop` with `E_FORMULA_STOP` (provisional)", content_type = "application/json"),
         (status = 500, description = "`error`", content_type = "application/json"),
     ))]
 async fn whatif(State(mesh): State<Mesh>, headers: HeaderMap, req: Request) -> Response {
@@ -1651,7 +1651,7 @@ async fn whatif(State(mesh): State<Mesh>, headers: HeaderMap, req: Request) -> R
     responses(
         (status = 200, description = "`kind: calculation`: `{outcome, kind, value, type, unit?, formula, canonical, asof, lineage}`, no receipt, no trust; `lineage` is `[{call, receipt, publisher, trust}]`", content_type = "application/json"),
         (status = 400, description = "`bad_request`, with the code (a request code, or a formula's `E_FORMULA_*`)", content_type = "application/json"),
-        (status = 404, description = "`not_covered`, with `fault` when the calculation faulted", content_type = "application/json"),
+        (status = 404, description = "`not_covered`, with `fault` when the calculation faulted, and `stop` with `E_FORMULA_STOP` (provisional)", content_type = "application/json"),
         (status = 413, description = "`E_TOO_LARGE`: the formula is more than 4096 bytes", content_type = "application/json"),
         (status = 429, description = "`rate_limited`", content_type = "application/json"),
         (status = 500, description = "`error`", content_type = "application/json"),

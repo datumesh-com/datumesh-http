@@ -36,8 +36,8 @@ use std::sync::Arc;
 
 use datumesh_core::json::Value;
 use datumesh_core::{
-    format_reference, lexical, parse_reference, Arg, Cell, CellRef, ClassDescriptor, ErrorCode, FunctionDescriptor,
-    Reference, Resolved,
+    format_reference, lexical, parse_reference, Arg, Args, Cell, CellRef, ClassDescriptor, ErrorCode,
+    FunctionDescriptor, Reference, Resolved, Scalar,
 };
 
 /// A function bound to a name as of an instant.
@@ -284,6 +284,37 @@ pub(crate) fn take_fault() -> Option<datumesh_core::Fault> {
 }
 
 thread_local! {
+    /// What a cell that stopped said, read as a link of the last request's chain or as its lookup (SPEC 15.12): the call then
+    /// names no cell, and the answer is that stop.
+    static CALL_STOP: std::cell::RefCell<Option<datumesh_core::Stopped>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Records that a cell read to resolve this thread's request stopped.
+pub(crate) fn set_stop(said: datumesh_core::Stopped) {
+    CALL_STOP.with(|s| *s.borrow_mut() = Some(said));
+}
+
+/// The stop met in resolving this thread's request, if any (taken: given once).
+pub(crate) fn take_stop() -> Option<datumesh_core::Stopped> {
+    CALL_STOP.with(|s| s.borrow_mut().take())
+}
+
+/// A cell's canonical call (16.7), as `resolved.call` writes it: the `cell` of a stop (5.5).
+pub(crate) fn canonical_call(name: &str, args: &Args) -> String {
+    let args: Vec<String> = args
+        .iter()
+        .map(|(k, a)| match a {
+            Arg::Value(v @ (Scalar::String(_) | Scalar::Blob(_))) => {
+                format!("{k}: \"{}\"", v.lexical().replace('"', "\"\""))
+            }
+            Arg::Value(v) => format!("{k}: {}", v.lexical()),
+            Arg::Slice => format!("{k}: *"),
+        })
+        .collect();
+    format!("{name}({})", args.join(", "))
+}
+
+thread_local! {
     /// The reason of a label whose lookup cell is withdrawn (R1, SPEC 16.7), set by the lookup of this thread's request.
     static LABEL_WITHDRAWN: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }
@@ -318,6 +349,7 @@ pub fn resolve(
 ) -> Result<Arc<Target>, Rejection> {
     // The accepted forms of an as-of (instant.rs, CONTRACT-protocol-part1 H3) are read as their canonical instant.
     let rest = crate::instant::in_query(rest);
+    take_stop();
     if is_call(&rest) {
         resolve_call(&rest, now, aliases, bindings, slice)
     } else {
@@ -575,6 +607,7 @@ pub fn resolve_call(
     let current = is_current(query);
     let env = Env { bindings, aliases, now, current };
     CALL_FAULT.with(|f| f.set(None));
+    take_stop();
     LABEL_WITHDRAWN.with(|l| *l.borrow_mut() = None);
     let call = datumesh_formula::call::parse_call(text.trim_start(), &env).map_err(|e| match e {
         datumesh_formula::call::CallError::Code("E_FORMULA_DISPATCH_KEY", _) => {

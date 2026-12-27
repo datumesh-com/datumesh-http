@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased: a formula that stops (SPEC 15.12; provisional)
+
+Requires the unreleased datumesh-core, datumesh-store, datumesh-engine and datumesh-formula with the word `stop`.
+
+- **A cell whose formula stopped, or that reads one that did, is `not_covered` (404) with `E_FORMULA_STOP` and `stop`**: the author's
+  `text`, and `cell`, the call of the cell whose own formula stopped. So at `/cell`, in a batch, a job, `/whatif` (one cell and
+  several), `/x/calc` (a `stop` of the calculation itself has no `cell`), `/explain`, and for a chained call or a label whose reading
+  stopped. It is cached as another fault is, and never replaced by `stale`.
+- **`cell` is left out for a reader who may not receive that cell** by the configured policy (`unlicensed`, `payment_required`); such an
+  answer is `private`, also when a job kept it.
+- **A slice of a computed method** gives in `left_out` the texts of the ids that stopped, `stops` (`{text: count}`); in CSV the header
+  `x-datumesh-left-out-stops`, in Arrow the metadata `left_out_stops`, both as JSON.
+- **A stop that another mesh answers is a stop here**, with its text and its cell.
+- **Tests of functions**: `{"fault": "E_FORMULA_STOP"}` expects a stop with any text, and with `"text"` that one. A test that expects the
+  stop it gets counts for the branches it took.
+
 ## Unreleased: whether held figures are right
 
 - **`datumesh-mesh recheck`** (provisional), for the operator: each figure of a sample, or every one, is answered as a request would

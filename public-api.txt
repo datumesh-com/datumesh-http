@@ -608,6 +608,7 @@ impl datumesh_engine::runtime::Runtime for datumesh_http::foreign::CrossMesh
 pub fn datumesh_http::foreign::CrossMesh::asof_dependent(&self, &datumesh_core::descriptor::FunctionDescriptor) -> bool
 pub fn datumesh_http::foreign::CrossMesh::evaluate(&self, &datumesh_core::descriptor::FunctionDescriptor, &datumesh_core::model::Cell, &mut dyn datumesh_engine::runtime::Inputs, &mut datumesh_engine::runtime::Budget) -> core::result::Result<datumesh_core::model::Scalar, datumesh_engine::error::EvalError>
 pub fn datumesh_http::foreign::CrossMesh::lang(&self) -> &str
+pub fn datumesh_http::foreign::CrossMesh::stopping(&self, &datumesh_core::descriptor::FunctionDescriptor) -> datumesh_engine::runtime::Stopping
 pub struct datumesh_http::foreign::Foreign
 impl datumesh_http::foreign::Foreign
 pub fn datumesh_http::foreign::Foreign::any_cells(&self) -> bool

@@ -4,7 +4,8 @@
 //!
 //! A test (`datumesh-http`'s format, C4) is `{"test": <function name>, "call": <call>, "asof"?,
 //! "inputs"?: {<call of an input cell>: <typed scalar>}, "expect": <typed scalar> | {"fault":
-//! <code>}}`. Its case id is the first 16 hex digits of the SHA-256 of its JCS.
+//! <code>}}`; with `E_FORMULA_STOP`, `{"fault": <code>, "text": <text>}` too (7.2, provisional).
+//! Its case id is the first 16 hex digits of the SHA-256 of its JCS.
 //!
 //! The evaluation is the formula evaluator's ([`datumesh_formula::eval::evaluate_observed`]) over a
 //! [`World`] that reads the store, and a file's own planned writes first (its [`Overlay`]), so that
@@ -61,8 +62,10 @@ pub struct TestSpec {
 pub enum Expect {
     /// A value of the function's return type.
     Value(Scalar),
-    /// A fault, by its code.
+    /// A fault, by its code; `E_FORMULA_STOP` with any text.
     Fault(String),
+    /// `E_FORMULA_STOP` with this text.
+    Stop(String),
 }
 
 /// The text of a test's expectation, for a detail.
@@ -70,7 +73,13 @@ fn expect_text(e: &Expect) -> String {
     match e {
         Expect::Value(s) => s.lexical().to_string(),
         Expect::Fault(c) => c.clone(),
+        Expect::Stop(text) => stop_text(text),
     }
+}
+
+/// A stop, for a detail.
+fn stop_text(text: &str) -> String {
+    format!("{} (\"{text}\")", Code::Stop.as_str())
 }
 
 /// Parses a test object (a `test` line, or a bundle's `tests` member).
@@ -106,6 +115,16 @@ pub fn parse_test(v: &Value) -> Result<TestSpec, String> {
     let expect = match v.get("expect") {
         Some(Value::Object(m)) if m.len() == 1 && m[0].0 == "fault" => {
             Expect::Fault(m[0].1.as_str().ok_or("a fault is a code")?.to_string())
+        }
+        Some(e)
+            if e.as_object().is_some_and(|m| m.len() == 2) && e.get("fault").is_some() && e.get("text").is_some() =>
+        {
+            if e.get("fault").and_then(Value::as_str) != Some(Code::Stop.as_str()) {
+                return Err("expect: a text goes with the fault E_FORMULA_STOP only".into());
+            }
+            let text = e.get("text").and_then(Value::as_str).ok_or("expect: the text of a stop is a string")?;
+            datumesh_core::Stopped::new(text).map_err(|e| format!("expect: {e}"))?;
+            Expect::Stop(text.to_string())
         }
         Some(t) => Expect::Value(typed_scalar(t).map_err(|e| format!("expect: {e}"))?),
         None => return Err("a test has no expect".into()),
@@ -275,7 +294,7 @@ pub(crate) fn plain_args(args: &CoreArgs) -> Args {
         .collect()
 }
 
-fn core_args(args: &Args) -> CoreArgs {
+pub(crate) fn core_args(args: &Args) -> CoreArgs {
     args.iter().map(|(k, s)| (k.clone(), Arg::Value(s.clone()))).collect()
 }
 
@@ -329,6 +348,49 @@ pub(crate) fn pins(body: &str) -> Vec<String> {
     datumesh_formula::pinned_reads(body).unwrap_or_default().into_iter().map(|(_, h)| h).collect()
 }
 
+/// Whether a body calls the built-in `stop`; one that does not parse here is taken as one that does.
+fn has_stop(body: &str) -> bool {
+    let Ok(ast) = datumesh_formula::canonical_ast(body, None) else { return true };
+    let mut todo = vec![ast.root()];
+    while let Some(id) = todo.pop() {
+        if matches!(ast.node(id), datumesh_formula::Node::Call { fn_name, .. } if fn_name == "stop") {
+            return true;
+        }
+        todo.extend(ast.children(id));
+    }
+    false
+}
+
+/// Whether the function `name` can stop (SPEC 15.12): the body of a function it was bound to at or before `at` has a `stop`,
+/// or reads, by a name or by a pin, one that can. A function whose descriptor is not known is taken as one that can.
+pub(crate) fn can_stop<S: Store + ?Sized>(store: &S, ov: &Overlay, name: &str, at: &str) -> Result<bool, String> {
+    let mut names: BTreeSet<String> = BTreeSet::from([name.to_string()]);
+    let mut hashes: BTreeSet<String> = BTreeSet::new();
+    let mut read = vec![name.to_string()];
+    while let Some(name) = read.pop() {
+        let mut todo = store.bound_functions(&name, at).map_err(|e| e.to_string())?;
+        let planned = ov.functions.get(&name).into_iter().flatten();
+        todo.extend(planned.filter(|(start, _)| start.as_str() <= at).map(|(_, hash)| hash.clone()));
+        while let Some(hash) = todo.pop() {
+            if !hashes.insert(hash.clone()) {
+                continue;
+            }
+            let Some(bytes) = descriptor_of(store, ov, &hash)? else { return Ok(true) };
+            let Some(f) = json::parse(&bytes).ok().and_then(|v| Function::from_value(&v).ok()) else {
+                return Ok(true);
+            };
+            if f.lang == "formula" {
+                if has_stop(&f.body) {
+                    return Ok(true);
+                }
+                todo.extend(pins(&f.body));
+            }
+            read.extend(f.inputs.into_iter().filter(|n| names.insert(n.clone())));
+        }
+    }
+    Ok(false)
+}
+
 /// What the evaluator needs of a bound function: its signature and body, and its compiled form
 /// when it is computed.
 pub(crate) struct Built {
@@ -356,6 +418,10 @@ pub struct Run<'a, S: Store + ?Sized> {
     used: u64,
     depth: usize,
     built: BTreeMap<String, Arc<Built>>,
+    /// The text of the evaluated body's own `stop`, until its evaluation ends.
+    said: Option<String>,
+    /// The text of the stop that the evaluation met.
+    stop: Option<String>,
     /// `absent:<name>` for each input read with no value, `empty:<name>` for each slice with no member.
     pub events: BTreeSet<String>,
 }
@@ -377,6 +443,8 @@ impl<'a, S: Store + ?Sized> Run<'a, S> {
             used: 0,
             depth: 0,
             built: BTreeMap::new(),
+            said: None,
+            stop: None,
             events: BTreeSet::new(),
         }
     }
@@ -433,6 +501,9 @@ impl<'a, S: Store + ?Sized> Run<'a, S> {
         self.depth += 1;
         let r = eval::evaluate_observed(c, &b.function, args, t, self, obs);
         self.depth -= 1;
+        if let (Some(text), Err(Stop::Code(Code::Stop))) = (self.said.take(), &r) {
+            self.stop = Some(text);
+        }
         r
     }
 
@@ -648,10 +719,28 @@ impl<S: Store + ?Sized> World for Run<'_, S> {
 
     fn members_at(&mut self, slice: &SliceKey, cells: &[Args]) -> Result<Vec<(Args, Version)>, Stop<RunError>> {
         let mut out = Vec::with_capacity(cells.len());
+        // A member had no value, in a slice that is looked through for a stop (15.12).
+        let mut absent = false;
         for args in cells {
             let cell = CellKey { name: slice.name.clone(), args: args.clone() };
-            let Some(v) = self.read(&cell, None)? else { return Err(Stop::Code(Code::Absent)) };
-            out.push((args.clone(), v));
+            let fault = match self.read(&cell, None) {
+                Ok(Some(v)) => {
+                    out.push((args.clone(), v));
+                    continue;
+                }
+                Ok(None) => Code::Absent,
+                Err(Stop::Code(c)) if !c.is_mesh_failure() && c != Code::Stop => c,
+                Err(e) => return Err(e),
+            };
+            if !absent
+                && !can_stop(self.store, self.overlay, &slice.name, &self.asof).map_err(|e| Stop::World(RunError(e)))?
+            {
+                return Err(Stop::Code(fault));
+            }
+            absent = true;
+        }
+        if absent {
+            return Err(Stop::Code(Code::Absent));
         }
         if out.is_empty() {
             self.events.insert(format!("empty:{}", slice.name));
@@ -673,6 +762,10 @@ impl<S: Store + ?Sized> World for Run<'_, S> {
 
     fn asof(&mut self) -> Result<String, Stop<RunError>> {
         Ok(self.asof.clone())
+    }
+
+    fn stopped(&mut self, text: &str) {
+        self.said = Some(text.to_string());
     }
 }
 
@@ -704,6 +797,8 @@ pub struct Ran {
     pub args: Args,
     /// The value, or the code of the fault it raised.
     pub got: Result<Scalar, String>,
+    /// With `E_FORMULA_STOP`, the text of the stop.
+    pub stop: Option<String>,
     /// Why the test could not run (the call, an input, a definition), if it could not.
     pub error: Option<String>,
     /// The branch arms taken by the function's own body.
@@ -719,6 +814,7 @@ pub fn run_test<S: Store + ?Sized>(store: &S, overlay: &Overlay, now: &str, spec
     let fail = |error: String| Ran {
         args: Args::new(),
         got: Err(String::new()),
+        stop: None,
         error: Some(error),
         coverage: Coverage::new(),
         events: BTreeSet::new(),
@@ -768,21 +864,26 @@ pub fn run_test<S: Store + ?Sized>(store: &S, overlay: &Overlay, now: &str, spec
             Ok(None) => (Err(String::new()), Some(format!("{} is not stored at {asof}", spec.call))),
             Err(RunError(e)) => (Err(String::new()), Some(e)),
         };
-        return Ran { args, got, error, coverage: Coverage::new(), events: run.events };
+        return Ran { args, got, stop: None, error, coverage: Coverage::new(), events: run.events };
     }
     let mut coverage = Coverage::new();
     let r = run.evaluate(&b, &args, &asof, &mut coverage);
     // A run that does not answer a value (a fault, or no evaluation) takes no branch arms into
     // account: an arm entered on the way to a fault does not exercise the branch (Build 2 Part 3,
-    // E5; the derived cases of the run still count).
+    // E5; the derived cases of the run still count). A stop that the test expects is what the branch is for (7.2).
     let answered = r.is_ok();
     let (got, error) = match r {
         Ok(o) => (Ok(o.value), None),
         Err(Stop::Code(c)) => (Err(c.as_str().to_string()), None),
         Err(Stop::World(RunError(e))) => (Err(String::new()), Some(e)),
     };
-    let coverage = if answered { coverage } else { Coverage::new() };
-    Ran { args, got, error, coverage, events: run.events }
+    let stopped = got.as_ref().is_err_and(|c| c == Code::Stop.as_str());
+    let stop = if stopped { run.stop.take() } else { None };
+    let mut ran = Ran { args, got, stop, error, coverage, events: run.events };
+    if !(answered || (stopped && check(spec, &ran).is_ok())) {
+        ran.coverage = Coverage::new();
+    }
+    ran
 }
 
 /// The arguments of the cell a call names, which must be a member of `slice` (K1): the same function, and arguments
@@ -867,11 +968,12 @@ pub fn check(spec: &TestSpec, ran: &Ran) -> Result<(), String> {
     match (&spec.expect, &ran.got) {
         (Expect::Value(want), Ok(got)) if want == got => Ok(()),
         (Expect::Fault(want), Err(got)) if want == got && !got.is_empty() => Ok(()),
+        (Expect::Stop(want), Err(_)) if ran.stop.as_ref() == Some(want) => Ok(()),
         (want, got) => {
             let out = match got {
                 Ok(v) => v.lexical().to_string(),
                 Err(c) if c.is_empty() => ran.error.clone().unwrap_or_else(|| "no value".into()),
-                Err(c) => c.clone(),
+                Err(c) => ran.stop.as_deref().map_or_else(|| c.clone(), stop_text),
             };
             Err(format!("expected {}, got {out}", expect_text(want)))
         }

@@ -45,7 +45,7 @@
 //! |---|---|
 //! | `ok` | the engine's receipt; `trust` `primary` (signer's host is the namespace's, no inputs), `verified` (computed by this mesh), else `unverified` |
 //! | `stale` | the store or another mesh failed, and the mesh served a receipt for the cell before (`age_seconds` since) that answers the request |
-//! | `not_covered` | the name is not bound, the cell has no value; with `fault` when its evaluation faulted |
+//! | `not_covered` | the name is not bound, the cell has no value; with `fault` when its evaluation faulted; with `stop` (the author's text, and the cell) when a formula stopped (SPEC 15.12, provisional) |
 //! | `unlicensed` | the configured policy names principals and the requester is not one; or the `Authorization` header is not a key of this mesh; or (since 0.2.1, spec-0.4.3) licence inheritance (SPEC 8.5) refuses the cell or a cell it reads (`EngineError::Unlicensed`) |
 //! | `payment_required` | the policy prices the function (a stub until 3.3) |
 //! | `rate_limited` | a rate limit refused the request (`retry_after_seconds`, `Retry-After`) |
@@ -58,7 +58,8 @@
 //! The mesh resolves the name itself (as of the request's asof, or now: the bindings it
 //! looked up are the cell's function hash) and calls `Engine::get_cell(cell, Some(A))`, A the
 //! request's asof or the clock reading at the request. The answer maps as the engine's table
-//! says: `Answer::Receipt` is `ok`; `Answer::NotCovered` `not_covered` (with `fault`);
+//! says: `Answer::Receipt` is `ok`; `Answer::NotCovered` `not_covered` (with `fault`), `Answer::Stopped` too
+//! (with `E_FORMULA_STOP` and `stop`, never `stale`);
 //! `EngineError::Invalid` with a code of SPEC 5.4 `bad_request`, with another code (a
 //! cross-mesh failure) `error` with that code; `NameUnresolved` `error` `E_FN_UNAVAILABLE`;
 //! `UndeclaredInput` `E_INPUT_UNDECLARED`; `Sign` its code (`E_TIME_ORDER`); `Store`

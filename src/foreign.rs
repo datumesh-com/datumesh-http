@@ -57,10 +57,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use datumesh_core::{
-    format_uri, keys_from_response, Args, Cell, CellRef, Error as CoreError, ErrorCode, FunctionDescriptor, KeyDoc,
-    MeshDoc, Receipt, Request, Resolver, Scalar, Slice,
+    format_uri, keys_from_response, Args, Cell, CellRef, Error as CoreError, ErrorCode, Fault, FunctionDescriptor,
+    KeyDoc, MeshDoc, Receipt, Request, Resolver, Scalar, Slice, Stopped,
 };
-use datumesh_engine::{Budget, Clock, Engine, EvalError, FnBinding, Input, Inputs, Member, Runtime, SlicePattern};
+use datumesh_engine::{
+    Budget, Clock, Engine, EvalError, FnBinding, Input, Inputs, Member, Runtime, SlicePattern, Stopping,
+};
 use datumesh_store::{ChangeMarker, MemberSet, Store};
 
 use crate::client::{Client, ClientConfig};
@@ -210,6 +212,17 @@ thread_local! {
     static FAILED: RefCell<Option<ForeignError>> = const { RefCell::new(None) };
 }
 
+thread_local! {
+    /// What the other mesh said, when [`Foreign::ensure_cell`] last failed on this thread because its cell stopped (SPEC 9.6,
+    /// 15.12): a stop is an answer, and [`ForeignError`] has no member for it.
+    static STOPPED: RefCell<Option<Stopped>> = const { RefCell::new(None) };
+}
+
+/// The stop another mesh answered, if the failure at hand on this thread was one (taken: given once).
+pub(crate) fn take_stopped() -> Option<Stopped> {
+    STOPPED.with(|s| s.borrow_mut().take())
+}
+
 /// Notes a failure of a foreign read ([`FAILED`]) and gives it as an evaluation error.
 fn noted(e: ForeignError) -> EvalError {
     FAILED.with(|f| *f.borrow_mut() = Some(e.clone()));
@@ -259,6 +272,8 @@ impl std::fmt::Debug for Foreign {
 enum Fetched {
     Receipt(Vec<u8>, Box<Receipt>),
     NotCovered,
+    /// The other mesh's cell stopped.
+    Stopped(Stopped),
 }
 
 impl Foreign {
@@ -469,6 +484,9 @@ impl Foreign {
             Err(e) if e.code == ErrorCode::Envelope => return Err(ForeignError::unavailable(e.detail)),
             Err(e) => return Err(e),
         };
+        if let Some(said) = f.answer.stop {
+            return Ok(Fetched::Stopped(said));
+        }
         match (f.answer.outcome.as_str(), f.answer.receipt) {
             ("ok" | "stale", Some(r)) => {
                 let bytes = datumesh_core::json::parse(&f.body)
@@ -529,6 +547,7 @@ impl Foreign {
     /// Brings the versions of a foreign stored cell up to date (when not confirmed within the
     /// TTL). `Ok(true)` when versions were added.
     pub fn ensure_cell(&self, cell: &Cell) -> Result<bool, ForeignError> {
+        take_stopped();
         self.refuse_listed(host_of(&cell.function_name()))?;
         let id = cell.id();
         if let Some(c) = self.cells.lock().unwrap_or_else(|p| p.into_inner()).get(&id) {
@@ -563,6 +582,13 @@ impl Foreign {
                     loop {
                         match self.fetch_cell(cell, at.as_deref())? {
                             Fetched::NotCovered => break,
+                            // It has no value now, and says why. Before a version it gave, a stop ends the history.
+                            Fetched::Stopped(said) if at.is_none() => {
+                                let why = format!("{}: its mesh answers that it stopped: {}", name, said.text);
+                                STOPPED.with(|s| *s.borrow_mut() = Some(said));
+                                return Err(ForeignError::unavailable(why));
+                            }
+                            Fetched::Stopped(_) => break,
                             Fetched::Receipt(bytes, r) => {
                                 if local.as_ref().is_some_and(|v| v.receipt_hash == r.hash()) {
                                     break;
@@ -970,12 +996,26 @@ impl Runtime for CrossMesh {
         for name in &descriptor.inputs {
             self.foreign.ensure_name(name).map_err(noted)?;
         }
-        let mut w = Through { inner: inputs, foreign: &self.foreign };
-        self.inner.evaluate(descriptor, cell, &mut w, budget)
+        let mut w = Through { inner: inputs, foreign: &self.foreign, said: None };
+        let out = self.inner.evaluate(descriptor, cell, &mut w, budget);
+        match w.said.take() {
+            // Whatever the runtime made of it, but a time after the asof comes before the cells (15.13).
+            Some(said) if !matches!(out, Err(EvalError::Fault(Fault::Future))) => {
+                // Another mesh's word for this instant: an answer that depends on the asof is not kept for a later one, so
+                // that mesh is asked again.
+                inputs.asof();
+                Err(EvalError::StoppedElsewhere(said))
+            }
+            _ => out,
+        }
     }
 
     fn asof_dependent(&self, descriptor: &FunctionDescriptor) -> bool {
         self.inner.asof_dependent(descriptor)
+    }
+
+    fn stopping(&self, descriptor: &FunctionDescriptor) -> Stopping {
+        self.inner.stopping(descriptor)
     }
 }
 
@@ -983,6 +1023,8 @@ impl Runtime for CrossMesh {
 struct Through<'a> {
     inner: &'a mut dyn Inputs,
     foreign: &'a Foreign,
+    /// What another mesh said of a cell read that stopped there.
+    said: Option<Stopped>,
 }
 
 impl Through<'_> {
@@ -999,7 +1041,15 @@ impl Through<'_> {
         }
         let (ns, f) = name.rsplit_once('/').unwrap_or((name, ""));
         let cell = Cell { ns: ns.to_string(), fn_name: f.to_string(), fn_hash: b.fn_hash.clone(), args: args.clone() };
-        self.foreign.ensure_cell(&cell).map_err(noted)?;
+        if let Err(e) = self.foreign.ensure_cell(&cell) {
+            return Err(match take_stopped() {
+                Some(said) => {
+                    self.said = Some(said);
+                    EvalError::Fault(Fault::Stop)
+                }
+                None => noted(e),
+            });
+        }
         Ok(())
     }
 }

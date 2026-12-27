@@ -142,7 +142,7 @@ impl Inner {
         let t = call::resolve(text, at, &self.config.aliases, self, slice).map_err(|r| match r {
             // A string that is neither a call nor a cell URI's rest: a URI that does not parse.
             call::Rejection::BadRequest(ErrorCode::CanonName) => bad(ErrorCode::ParseUri),
-            other => self.rejection(other, None),
+            other => self.rejection_to(other, None, principal),
         })?;
         let (refused, _) = self.policy(&t, principal);
         match refused {
@@ -258,7 +258,7 @@ impl Inner {
                 *lists_missed = a.lists_missed.len();
                 self.scenario_reply(a)
             }
-            Err(e) => self.whatif_error(e),
+            Err(e) => self.whatif_error(e, principal),
         }
     }
 
@@ -338,7 +338,7 @@ impl Inner {
         }
         let answers = match self.engine.whatif_many(&asked, Some(at), ov) {
             Ok(a) => a,
-            Err(e) => return self.whatif_error(e),
+            Err(e) => return self.whatif_error(e, principal),
         };
         for (i, answer) in places.into_iter().zip(answers) {
             replies[i] = Some(match answer {
@@ -346,7 +346,7 @@ impl Inner {
                     lists_missed[i] = std::mem::take(&mut a.lists_missed);
                     self.scenario_reply(a)
                 }
-                Err(e) => self.whatif_error(e),
+                Err(e) => self.whatif_error(e, principal),
             });
         }
         let mut out = b"[".to_vec();
@@ -382,9 +382,9 @@ impl Inner {
         }
     }
 
-    /// The reply of an engine error of `whatif`: a `not_covered` with its fault, a `bad_request`
-    /// with its code, an `error` (a cycle with its path and fixes).
-    fn whatif_error(&self, e: EngineError) -> Reply {
+    /// The reply of an engine error of `whatif`: a `not_covered` with its fault or its stop (as
+    /// `principal` may have it), a `bad_request` with its code, an `error` (a cycle with its path and fixes).
+    fn whatif_error(&self, e: EngineError, principal: Option<&Principal>) -> Reply {
         match e {
             EngineError::NotCovered { fault } => {
                 let a = match fault {
@@ -393,6 +393,10 @@ impl Inner {
                 };
                 envelope::answer_reply(&a, Cache::NoStore)
             }
+            EngineError::Stopped(s) => match crate::mesh::said_of(&s) {
+                Some(said) => envelope::answer_reply(&Answer::stopped(self.told_to(said, principal).0), Cache::NoStore),
+                None => envelope::error_answer_reply(ErrorCode::EvalUnavailable, None),
+            },
             EngineError::WhatifNoSolution => {
                 envelope::answer_reply(&Answer::not_covered().with_fault(Fault::WhatifNoSolution), Cache::NoStore)
             }

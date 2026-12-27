@@ -128,6 +128,7 @@ fn expect_text(e: &Expect) -> String {
     match e {
         Expect::Value(v) => v.lexical().to_string(),
         Expect::Fault(code) => format!("fault {code}"),
+        Expect::Stop(text) => format!("fault E_FORMULA_STOP: {text}"),
     }
 }
 
