@@ -181,6 +181,8 @@ impl Inner {
             None => None,
             // One or the other; a solve is of one cell.
             Some(_) if v.get("cell").is_some() || v.get("solve").is_some() => return bad(ErrorCode::Schema),
+            // At least one cell (5.9).
+            Some(Value::Array(a)) if a.is_empty() => return bad(ErrorCode::Schema),
             Some(Value::Array(a)) if a.len() > MAX_CELLS => return bad(ErrorCode::CanonLimit),
             Some(Value::Array(a)) => match a.iter().map(Value::as_str).collect::<Option<Vec<&str>>>() {
                 Some(texts) => Some(texts),
