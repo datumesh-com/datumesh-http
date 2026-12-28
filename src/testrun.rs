@@ -391,6 +391,12 @@ pub(crate) fn can_stop<S: Store + ?Sized>(store: &S, ov: &Overlay, name: &str, a
     Ok(false)
 }
 
+/// Whether a member of a list that ended with `c` is without a value, which makes the list `E_FORMULA_ABSENT` as a whole,
+/// whatever its own fault was (SPEC 15.12, 15.13). Not a stop, which nothing catches, nor a failure of the mesh.
+pub(crate) fn no_value(c: Code) -> bool {
+    (c.is_fault() && c != Code::Stop) || c == Code::NotCovered
+}
+
 /// What the evaluator needs of a bound function: its signature and body, and its compiled form
 /// when it is computed.
 pub(crate) struct Built {
@@ -518,6 +524,22 @@ impl<'a, S: Store + ?Sized> Run<'a, S> {
         };
         let bytes = self.store.receipt(&v.receipt_hash).ok_or_else(|| RunError("a version has no receipt".into()))?;
         version_value(&bytes).map_err(RunError)
+    }
+
+    /// The cells of a slice of a computed function, those of its extent (SPEC 15.13); `None` when it is not computed.
+    fn computed_cells(&mut self, slice: &SliceKey) -> Result<Option<Vec<Args>>, Stop<RunError>> {
+        let bound = binding_of(self.store, self.overlay, &slice.name, &self.asof);
+        let Some((hash, _)) = bound.map_err(|e| Stop::World(RunError(e)))? else { return Ok(None) };
+        let b = self.built(&slice.name, &hash).map_err(Stop::World)?;
+        if b.compiled.is_none() {
+            return Ok(None);
+        }
+        if self.slice_overrides.iter().any(|o| o.slice == *slice) {
+            return Err(Stop::World(RunError(
+                "the members of a computed function's slice are not given by a test".into(),
+            )));
+        }
+        eval::extent_cells(&b.function, slice).map(Some).map_err(Stop::Code)
     }
 
     /// The members of a stored function's slice: the store's, and the overlay's (the later version
@@ -710,6 +732,9 @@ impl<S: Store + ?Sized> World for Run<'_, S> {
     }
 
     fn members(&mut self, slice: &SliceKey) -> Result<Vec<(Args, Version)>, Stop<RunError>> {
+        if let Some(cells) = self.computed_cells(slice)? {
+            return self.members_at(slice, &cells);
+        }
         let members = self.slice(slice).map_err(Stop::World)?;
         if members.is_empty() {
             self.events.insert(format!("empty:{}", slice.name));
@@ -723,19 +748,19 @@ impl<S: Store + ?Sized> World for Run<'_, S> {
         let mut absent = false;
         for args in cells {
             let cell = CellKey { name: slice.name.clone(), args: args.clone() };
-            let fault = match self.read(&cell, None) {
+            match self.read(&cell, None) {
                 Ok(Some(v)) => {
                     out.push((args.clone(), v));
                     continue;
                 }
-                Ok(None) => Code::Absent,
-                Err(Stop::Code(c)) if !c.is_mesh_failure() && c != Code::Stop => c,
+                Ok(None) => {}
+                Err(Stop::Code(c)) if no_value(c) => {}
                 Err(e) => return Err(e),
-            };
+            }
             if !absent
                 && !can_stop(self.store, self.overlay, &slice.name, &self.asof).map_err(|e| Stop::World(RunError(e)))?
             {
-                return Err(Stop::Code(fault));
+                return Err(Stop::Code(Code::Absent));
             }
             absent = true;
         }

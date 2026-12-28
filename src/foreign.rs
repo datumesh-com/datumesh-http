@@ -32,6 +32,9 @@
 //! store answers every asof as the other mesh would. A history that does not extend what the
 //! store holds (the other mesh rewrote it) is refused with `E_INPUT_UNAVAILABLE`.
 //!
+//! A mesh started again over its store has none of its confirmations in memory: a cell then counts as confirmed when the store
+//! recorded its latest version, which is not later than it was. A confirmation that found nothing new is recorded nowhere.
+//!
 //! Answers for asofs at or before the last confirmation never change; answers about "now"
 //! are confirmed again after [`Ttls::current`](crate::config::Ttls) (bindings after
 //! `Ttls::binding`). The memo is kept honest by [`Foreign::take_invalidated`]: every cell
@@ -177,6 +180,12 @@ fn before(t: &str) -> Option<String> {
     datumesh_formula::calendar::instant_text(us - 1)
 }
 
+/// How many microseconds before `now` the instant `t` is; negative when it is later.
+fn since(t: &str, now: &str) -> Option<i64> {
+    let at = datumesh_formula::calendar::parse_instant;
+    Some(at(now)? - at(t)?)
+}
+
 /// The host of a function name or namespace: its first segment.
 pub fn host_of(name: &str) -> &str {
     name.split('/').next().unwrap_or(name)
@@ -236,6 +245,8 @@ pub struct Foreign {
     store: Arc<dyn Store + Send + Sync>,
     client: Client,
     clock: Arc<dyn Clock>,
+    /// The clock's reading when this mesh was started.
+    started: String,
     owned: Vec<String>,
     /// The listed hosts (`DATUMESH_LISTED_MESHES`): their names are described from their listings, never resolved across
     /// meshes (CONTRACT-http-listing L6, B1).
@@ -299,6 +310,7 @@ impl Foreign {
             budget: config.budget,
             store,
             client: Client::with_keys(cc, keys),
+            started: clock.now(),
             clock,
             owned: config.namespaces.clone(),
             listed: config.listed_meshes.clone(),
@@ -383,6 +395,50 @@ impl Foreign {
     /// key document of another mesh when this one started.
     pub fn any_cells(&self) -> bool {
         self.any.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// The last confirmation of the foreign cell `id`: whether it is within the TTL, and the instant up to which its answers
+    /// never change; `None` when the cell was never had from its mesh.
+    ///
+    /// One of before this mesh was started is known by the store's recording of the latest version alone. That instant is
+    /// put back by the time a request may take, for the version was asked for before it was recorded.
+    fn confirmed(&self, id: &str) -> Option<(bool, String)> {
+        if let Some(c) = self.cells.lock().unwrap_or_else(|p| p.into_inner()).get(id) {
+            return Some((c.at.elapsed() < self.ttl_current, c.instant.clone()));
+        }
+        if !self.any_cells() {
+            return None;
+        }
+        let recorded = self.store.latest(id).ok()??.recorded;
+        let ago = since(&recorded, &self.clock.now())?;
+        let fresh = u128::try_from(ago).is_ok_and(|ago| ago < self.ttl_current.as_micros());
+        let took = i64::try_from(self.budget.as_micros()).ok()?;
+        let asked = datumesh_formula::calendar::parse_instant(&recorded)? - took;
+        Some((fresh, datumesh_formula::calendar::instant_text(asked)?))
+    }
+
+    /// The receipt this mesh held for the cell `id` as of `asof` before it was started, and how many seconds ago it is known to
+    /// have been current: what it served then is not in its memory. The time is that of the recording, or of the signing
+    /// for a computed cell; a later confirmation is recorded nowhere, so the age may be more than it was, never less.
+    pub(crate) fn held_before(&self, id: &str, asof: &str) -> Option<(Vec<u8>, u64)> {
+        // What this mesh had itself from the other since it was started is not from before.
+        if !self.any_cells() || self.cells.lock().unwrap_or_else(|p| p.into_inner()).contains_key(id) {
+            return None;
+        }
+        let (v, computed) = match self.store.stored_asof(id, asof).ok()? {
+            Some(v) => (v, false),
+            None => (self.store.computed_asof(id, asof).ok()??, true),
+        };
+        if v.withdrawn {
+            return None;
+        }
+        let bytes = self.store.receipt(&v.receipt_hash)?.into_owned();
+        let known = if computed { Receipt::from_json(&bytes).ok()?.issued().to_string() } else { v.recorded };
+        if known >= self.started {
+            return None;
+        }
+        let ago = since(&known, &self.clock.now())?;
+        Some((bytes, u64::try_from(ago).unwrap_or(0) / 1_000_000))
     }
 
     /// The cells whose versions grew since the last call: the caller reports each to the
@@ -561,10 +617,8 @@ impl Foreign {
         take_stopped();
         self.refuse_listed(host_of(&cell.function_name()))?;
         let id = cell.id();
-        if let Some(c) = self.cells.lock().unwrap_or_else(|p| p.into_inner()).get(&id) {
-            if c.at.elapsed() < self.ttl_current {
-                return Ok(false);
-            }
+        if matches!(self.confirmed(&id), Some((true, _))) {
+            return Ok(false);
         }
         let now = self.clock.now();
         let name = cell.function_name();
@@ -574,8 +628,9 @@ impl Foreign {
             .map_err(|e| ForeignError::unavailable(format!("store: {e}")))?
             .map(|b| b.fn_hash);
         if current.as_deref() != Some(cell.fn_hash.as_str()) {
-            if self.cells.lock().unwrap_or_else(|p| p.into_inner()).contains_key(&id) {
-                // A cell of an earlier binding, imported while current: its versions are final.
+            if self.confirmed(&id).is_some() {
+                // A cell of an earlier binding, imported while current, by this mesh before it was started too: its
+                // versions are final.
                 return Ok(false);
             }
             return Err(ForeignError::unavailable(format!(
@@ -972,8 +1027,8 @@ impl Foreign {
         // Looking for them may have imported versions already.
         let mut added = self.dirty.load(std::sync::atomic::Ordering::Acquire);
         for cell in cells.iter() {
-            let stale = match self.cells.lock().unwrap_or_else(|p| p.into_inner()).get(&cell.id()) {
-                Some(c) => c.at.elapsed() >= self.ttl_current && asof > c.instant.as_str(),
+            let stale = match self.confirmed(&cell.id()) {
+                Some((fresh, instant)) => !fresh && asof > instant.as_str(),
                 None => true,
             };
             if stale {
@@ -989,8 +1044,8 @@ impl Foreign {
         if !self.is_foreign(&cell.function_name()) || !stored {
             return Ok(());
         }
-        let fresh = match self.cells.lock().unwrap_or_else(|p| p.into_inner()).get(&cell.id()) {
-            Some(c) => c.at.elapsed() < self.ttl_current || asof.is_some_and(|a| a <= c.instant.as_str()),
+        let fresh = match self.confirmed(&cell.id()) {
+            Some((fresh, instant)) => fresh || asof.is_some_and(|a| a <= instant.as_str()),
             None => false,
         };
         if !fresh {

@@ -29,6 +29,7 @@ use crate::apikeys::Principal;
 use crate::call::canonical_call;
 use crate::config::Rule;
 use crate::envelope::{self, Cache, Reply};
+use crate::foreign::ForeignError;
 use crate::mesh::Inner;
 use crate::publish::Callers;
 use crate::testrun::{self, Built, Overlay};
@@ -59,6 +60,8 @@ pub(crate) enum CalcError {
     Unsupported(String),
     /// The store failed, or a stored receipt is missing.
     Store(String),
+    /// Another mesh's cell that is not held here could not be had from its mesh.
+    Foreign(ForeignError),
     /// A licence or payment rule refuses a function the calculation reads: the answer to give.
     Refused(Reply),
 }
@@ -425,7 +428,13 @@ impl Run<'_> {
         let call = call_of(&cell.name, &cell.args);
         let Some(c) = &b.compiled else {
             // A stored cell: its version as of the read's time, with the receipt that answers.
-            let Some(v) = self.store.version_asof(&id, &t).map_err(|e| Stop::World(store_err(e)))? else {
+            let mut held = self.store.version_asof(&id, &t).map_err(|e| Stop::World(store_err(e)))?;
+            if held.is_none() && self.inner.foreign.is_foreign(&cell.name) {
+                // Not held here is not absent there: its mesh is asked, as for a cell.
+                self.ask_its_mesh(cell, hash)?;
+                held = self.store.version_asof(&id, &t).map_err(|e| Stop::World(store_err(e)))?;
+            }
+            let Some(v) = held else {
                 return Err(Stop::Code(Code::Absent));
             };
             let r = self.receipt(&v.receipt_hash).map_err(Stop::World)?;
@@ -473,24 +482,49 @@ impl Run<'_> {
         Ok(Some(Version { value: out.value, receipt_hash: receipt.unwrap_or_default(), tx: t.clone(), asof: t }))
     }
 
-    /// The cells `cells` of a computed function's slice, each evaluated, each with a value. One that stopped ends the read;
-    /// where the function can stop, no other without a value does until all are seen (15.12).
+    /// Brings the versions of another mesh's recorded cell here. A mesh that cannot be reached is a failure, not an absence that
+    /// `otherwise` fills; a stop there is one here (9.6, 15.12).
+    fn ask_its_mesh(&mut self, cell: &CellKey, hash: &str) -> Result<(), Stop<CalcError>> {
+        let (ns, fn_name) = cell.name.rsplit_once('/').unwrap_or(("", &cell.name));
+        let there = Cell {
+            ns: ns.to_string(),
+            fn_name: fn_name.to_string(),
+            fn_hash: hash.to_string(),
+            args: testrun::core_args(&cell.args),
+        };
+        let asked = self.inner.foreign.ensure_cell(&there);
+        for id in self.inner.foreign.take_invalidated() {
+            self.inner.version_added(&id);
+        }
+        let Err(e) = asked else { return Ok(()) };
+        match crate::foreign::take_stopped() {
+            Some(said) => {
+                self.stop = Some(said);
+                Err(Stop::Code(Code::Stop))
+            }
+            None => Err(Stop::World(CalcError::Foreign(e))),
+        }
+    }
+
+    /// The cells `cells` of a computed function's slice, each evaluated, each with a value. One without a value makes the read
+    /// `E_FORMULA_ABSENT`, whatever its own fault was, and one that stopped is its stop; where the function can stop, no other
+    /// without a value ends the read until all are seen (15.12, 15.13).
     fn each(&mut self, slice: &SliceKey, cells: &[Args]) -> Result<Vec<(Args, Version)>, Stop<CalcError>> {
         let mut out = Vec::with_capacity(cells.len());
         let mut absent = false;
         for args in cells {
             let key = CellKey { name: slice.name.clone(), args: args.clone() };
-            let fault = match self.read(&key, None) {
+            match self.read(&key, None) {
                 Ok(Some(v)) => {
                     out.push((args.clone(), v));
                     continue;
                 }
-                Ok(None) => Code::Absent,
-                Err(Stop::Code(c)) if !c.is_mesh_failure() && c != Code::Stop => c,
+                Ok(None) => {}
+                Err(Stop::Code(c)) if testrun::no_value(c) => {}
                 Err(e) => return Err(e),
-            };
+            }
             if !absent && !self.can_stop(&slice.name).map_err(Stop::World)? {
-                return Err(Stop::Code(fault));
+                return Err(Stop::Code(Code::Absent));
             }
             absent = true;
         }
@@ -948,6 +982,14 @@ impl Inner {
                 CalcError::Budget => budget_reply(),
                 CalcError::Cycle(path) => self.cycle_reply(&path, Some(&at), None),
                 CalcError::Refused(r) => r,
+                CalcError::Foreign(e) => match e.foreign_detail() {
+                    Some(d) => envelope::answer_reply(&Answer::foreign_unavailable(d), Cache::NoStore),
+                    None if e.code == crate::foreign::NAMESPACE_SUSPENDED => {
+                        let a = Answer::not_covered().with_error(e.code);
+                        a.map_or_else(|_| envelope::error_reply(e.code), |a| envelope::answer_reply(&a, Cache::NoStore))
+                    }
+                    None => envelope::error_reply(e.code),
+                },
                 CalcError::Depth => envelope::error_reply(ErrorCode::EvalUnavailable),
                 CalcError::Unsupported(m) | CalcError::Store(m) => {
                     tracing::warn!(error = %m, "calc: the calculation could not be made");

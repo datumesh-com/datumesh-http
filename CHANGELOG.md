@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased: a list with a member that has no value (SPEC 15.12, 15.13)
+
+- **Fixed: `/x/calc` and a function's test gave a member's own fault for the whole list**, `E_FORMULA_DIV_ZERO` for example, where the
+  cell of the same formula gives `E_FORMULA_ABSENT`. So `otherwise(sum(f(k: *)), 7)` failed there and was 7 as a cell. A member that stops, a
+  failure of the mesh and a cell the reader may not have are no absence, as before. A test that expects the member's own fault of a list
+  now fails.
+- **Fixed: a function's test could not read a list over a computed function by its extent**; it was an error of the test.
+- **Fixed: in `/x/calc`, a recorded cell of another mesh that is not held here was taken for absent.** Its mesh is asked for it, as for a cell; when it
+  cannot be reached the answer is `E_FOREIGN_UNAVAILABLE`, and a stop there is a stop here.
+
 ## Unreleased: checks beside a figure (SPEC 16.10; provisional)
 
 Requires the unreleased datumesh-core, datumesh-store, datumesh-engine and datumesh-formula with `checked_by`.
@@ -60,9 +70,10 @@ Requires the unreleased datumesh-core, datumesh-store, datumesh-engine and datum
   writes nothing and asks no other mesh. Exit 0, 1 (a figure differs) or 2 (not done). The module `recheck` is the same for
   datumesh-local. Needs datumesh-store's `held_figures` and datumesh-engine's `recheck`.
 - **Fixed: after a restart, held figures over another mesh's cells were not checked against it** until some cell of another mesh was
-  imported again. The first answer after a start now asks the other mesh; when it cannot be reached, the answer is what it is for
-  any cell whose time has passed.
-
+  imported again. They are now looked at again as in a mesh that goes on running: a cell whose latest version the store recorded less than
+  its time to live ago (`Ttls::current`) stands, and after that the other mesh is asked. When it cannot be reached, a receipt held from
+  before the start is given as `stale`, with the seconds since it was recorded or signed as its age (a later confirmation is recorded
+  nowhere, so the age may be more than it was), and without one the answer is `E_FOREIGN_UNAVAILABLE`. Before, the old answer was `ok`.
 
 ## Unreleased: several figures under one change
 

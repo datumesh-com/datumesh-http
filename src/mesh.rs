@@ -1665,7 +1665,8 @@ impl Inner {
     }
 
     /// The answer when something the mesh depends on failed: `stale` with the last receipt
-    /// it served for the cell, when it has one that answers the request; else `error`.
+    /// it served for the cell, or held for it before it was started, when it has one that answers the request;
+    /// else `error`.
     fn unavailable(&self, target: &Target, e: ForeignError, principal: Option<&Principal>) -> Reply {
         // The other mesh was reached, and says that its cell stopped: that is the answer, never the last receipt (15.12).
         if let Some(said) = crate::foreign::take_stopped() {
@@ -1680,14 +1681,22 @@ impl Inner {
                 return envelope::answer_reply(&envelope::with_fn_hash(a, Some(&target.bound.fn_hash)), Cache::NoStore);
             }
         }
-        let lg = self.last_good.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(g) = lg.get(&last_good_key(target)) {
-            if target.asof().is_none_or(|a| g.info.asof.as_str() <= a) {
-                let age = g.at.elapsed().as_secs();
-                let a = datumesh_core::Answer::stale(g.info.parsed.clone(), g.info.trust, age);
-                let a = envelope::with_fn_hash(a, Some(&g.info.parsed.cell().fn_hash));
-                return envelope::answer_reply(&a, Cache::NoStore);
-            }
+        let served = {
+            let lg = self.last_good.lock().unwrap_or_else(|p| p.into_inner());
+            lg.get(&last_good_key(target))
+                .filter(|g| target.asof().is_none_or(|a| g.info.asof.as_str() <= a))
+                .map(|g| (g.info.clone(), g.at.elapsed().as_secs()))
+        };
+        // A mesh started again has served nothing yet: what it held before is as old as the store can say.
+        let last = served.or_else(|| {
+            let asof = target.asof().map_or_else(|| self.now(), str::to_string);
+            let (receipt, age) = self.foreign.held_before(target.cell_id(), &asof)?;
+            Some((self.receipt_info(&receipt)?, age))
+        });
+        if let Some((info, age)) = last {
+            let a = datumesh_core::Answer::stale(info.parsed.clone(), info.trust, age);
+            let a = envelope::with_fn_hash(a, Some(&info.parsed.cell().fn_hash));
+            return envelope::answer_reply(&a, Cache::NoStore);
         }
         if let Some(d) = e.foreign_detail() {
             let a = envelope::with_fn_hash(datumesh_core::Answer::foreign_unavailable(d), Some(&target.bound.fn_hash));
