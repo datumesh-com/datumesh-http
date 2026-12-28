@@ -104,11 +104,11 @@ Requires the unreleased datumesh-core, datumesh-store, datumesh-engine and datum
   a cell that is not recorded puts it in its lists, also the `vary` of `solve`. Overrides that contradict each other are refused: two
   different values for one cell `E_CANON_ARG_DUPLICATE`, a value and a removal (or a `members` list that leaves the cell out)
   `E_SLICE_MEMBER`; the same value under two lists, or by a value override and under a list, counts once; two value overrides of one cell stay refused. With `cells` the refusal is of the whole.
-- **The cells given a value that are not recorded are named** (provisional): with `cells` in each item beside a scenario as `new_cells`,
-  at most ten canonical calls, with `new_cells_total` when there are more; with `cell` the response has the header `datumesh-new-cells`
+- **The cells given a value that are not recorded are named** (provisional): with `cells` in each item beside a scenario as `not_recorded`,
+  at most ten canonical calls, with `not_recorded_total` when there are more; with `cell` the response has the header `datumesh-not-recorded`
   with their number. No envelope changes. Absent when there is none. A cell of another mesh is asked of it first.
   One of a function that the asker may not read is neither named nor counted.
-- **The mesh document says which rule its what-ifs follow** (provisional, SPEC 9.6): the member `"whatif": "every_list"`.
+- **The mesh document says which rule its what-ifs follow** (provisional, SPEC 9.6): the member `"whatif_rule": "as_if_recorded"`.
 
 ## Unreleased: a declaration can be closed
 

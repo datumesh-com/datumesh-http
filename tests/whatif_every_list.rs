@@ -6,11 +6,11 @@
 //! days, `on_day(d)` of one day, `last(id, d)` the last takings of an id up to a day. Beside it `doc(id)`, the document of a row, and
 //! `doc_date(doc)`: `followed(d)` counts the rows whose document has the date, and `grouped(doc)` sums `fee(id)` by document.
 //!
-//! The forms: with `cells` an item has, beside `envelope`, `request` and `status`, a member `new_cells`: the canonical calls of the
+//! The forms: with `cells` an item has, beside `envelope`, `request` and `status`, a member `not_recorded`: the canonical calls of the
 //! cells that are given a value and are not recorded, in the order written, the varied cell of `solve` last; exactly ten and
-//! `new_cells_total` beside them when there are more; absent when there is none, and beside a `scenario` only. With `cell` the
-//! header `datumesh-new-cells` has their number, absent when there is none. The envelope is that of 5.9 and says nothing of it. The
-//! mesh document has the top-level member `"whatif": "every_list"`.
+//! `not_recorded_total` beside them when there are more; absent when there is none, and beside a `scenario` only. With `cell` the
+//! header `datumesh-not-recorded` has their number, absent when there is none. The envelope is that of 5.9 and says nothing of it. The
+//! mesh document has the top-level member `"whatif_rule": "as_if_recorded"`.
 //!
 //! In the place of `whatif_lists_missed.rs`, which held the old rule, its member and its header.
 
@@ -148,7 +148,7 @@ fn members(list: String, cells: &[(String, &str)]) -> Value {
     json!({"slice": list, "members": given(cells)})
 }
 
-/// `POST /whatif` with the header `datumesh-new-cells`.
+/// `POST /whatif` with the header `datumesh-not-recorded`.
 async fn post(m: &Served, body: &Value) -> (Reply, Option<String>) {
     post_as(m, body, None).await
 }
@@ -166,7 +166,7 @@ async fn post_as(m: &Served, body: &Value, token: Option<&str>) -> (Reply, Optio
     let r = b.send().await.unwrap();
     let status = r.status().as_u16();
     assert!(r.headers().get("datumesh-lists-missed").is_none(), "the header of the old rule is gone");
-    let header = r.headers().get("datumesh-new-cells").map(|h| h.to_str().unwrap().to_string());
+    let header = r.headers().get("datumesh-not-recorded").map(|h| h.to_str().unwrap().to_string());
     let body = r.bytes().await.unwrap().to_vec();
     let json = serde_json::from_slice(&body).unwrap_or(Value::Null);
     (Reply { status, body, json }, header)
@@ -204,7 +204,7 @@ async fn says(m: &Served, overrides: &Value, want: &[(String, &str)], new: &[Str
             assert_eq!(one.json, item["envelope"], "{what}: {call}: the body is the item's envelope");
             let count = (scenario && !new.is_empty()).then(|| new.len().to_string());
             assert_eq!(header, count, "{what}: {call}: the header counts the new cells");
-            assert!(!String::from_utf8_lossy(&one.body).contains("new_cells"), "{what}: {call}: {}", one.json);
+            assert!(!String::from_utf8_lossy(&one.body).contains("not_recorded"), "{what}: {call}: {}", one.json);
         }
         order.reverse();
     }
@@ -215,10 +215,10 @@ async fn says(m: &Served, overrides: &Value, want: &[(String, &str)], new: &[Str
 fn names(item: &Value, new: &[String], what: &str) {
     let mut want = json!({"envelope": item["envelope"], "request": item["request"], "status": item["status"]});
     if !new.is_empty() {
-        want["new_cells"] = json!(new[..new.len().min(10)]);
+        want["not_recorded"] = json!(new[..new.len().min(10)]);
     }
     if new.len() > 10 {
-        want["new_cells_total"] = json!(new.len());
+        want["not_recorded_total"] = json!(new.len());
     }
     assert_eq!(*item, want, "{what}");
 }
@@ -471,7 +471,7 @@ async fn the_varied_cell_of_solve_joins_its_lists_and_is_new() {
         assert_eq!(said(&r.json), value_of_all, "{}", r.json);
         assert_eq!(r.json["scenario"]["solved"]["value"]["value"], "40", "{}", r.json);
         assert_eq!(header.as_deref(), Some(count), "{overrides}");
-        assert!(!String::from_utf8_lossy(&r.body).contains("new_cells"), "{}", r.json);
+        assert!(!String::from_utf8_lossy(&r.body).contains("not_recorded"), "{}", r.json);
     }
 }
 
@@ -483,7 +483,7 @@ async fn the_mesh_document_says_the_rule() {
     let m = mesh("ev-doc").await;
     let doc = m.raw("/.well-known/datumesh-mesh.json").await.1;
     let v: Value = serde_json::from_slice(&doc).unwrap();
-    assert_eq!(v["whatif"], "every_list", "{v}");
+    assert_eq!(v["whatif_rule"], "as_if_recorded", "{v}");
     assert_eq!(v["host"], HOST);
     assert_eq!(v["endpoints"]["whatif"], format!("https://{HOST}/whatif"), "the endpoint is what it was: {v}");
     let keys = m.raw("/.well-known/datumesh.json").await.1;
@@ -495,15 +495,22 @@ async fn the_mesh_document_says_the_rule() {
         )
         .unwrap()
         .mesh
-        .whatif_every_list
+        .whatif_as_if_recorded
     };
     assert!(read(&doc));
+    // The core of the released 0.7.1 passes over a member it does not know.
+    let released = datumesh_core_071::resolve_mesh(
+        HOST,
+        datumesh_core_071::Retrieval::Response { status: 200, body: Some(&keys) },
+        datumesh_core_071::Retrieval::Response { status: 200, body: Some(&doc) },
+    );
+    assert_eq!(released.unwrap().mesh.endpoints["whatif"], format!("https://{HOST}/whatif"));
     // A mesh that says nothing, or something else, follows the older rule and is a mesh all the same.
     for other in [None, Some(json!("one_list")), Some(json!(true))] {
         let mut old = v.clone();
         match &other {
-            None => drop(old.as_object_mut().unwrap().remove("whatif")),
-            Some(x) => old["whatif"] = x.clone(),
+            None => drop(old.as_object_mut().unwrap().remove("whatif_rule")),
+            Some(x) => old["whatif_rule"] = x.clone(),
         }
         assert!(!read(&serde_json::to_vec(&old).unwrap()), "{other:?}");
     }

@@ -1922,8 +1922,8 @@ impl Mesh {
     /// `POST /whatif` (5.9): the scenario answer to the request's body (see [`crate::scenario`]).
     /// With how many cells the scenario of one `cell` gives a value that are not recorded.
     pub(crate) fn whatif(&self, body: &[u8], principal: Option<&Principal>) -> (Reply, usize) {
-        let mut new_cells = 0;
-        (self.inner.whatif(body, principal, &mut new_cells), new_cells)
+        let mut not_recorded = 0;
+        (self.inner.whatif(body, principal, &mut not_recorded), not_recorded)
     }
 
     /// `POST /x/calc` (Build 2 Part 3, `calc`): see [`crate::calc`].
@@ -2029,7 +2029,7 @@ impl Mesh {
             ("host".into(), Value::String(self.inner.config.host.clone())),
             ("proto".into(), Value::String("datumesh/1".into())),
             // Which rule its what-ifs follow (5.9, provisional): a change is in every list a changed cell belongs to.
-            ("whatif".into(), Value::String("every_list".into())),
+            ("whatif_rule".into(), Value::String("as_if_recorded".into())),
         ])
         .to_jcs()
     }

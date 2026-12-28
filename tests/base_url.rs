@@ -63,7 +63,8 @@ const LOOPBACK: [&str; 5] =
 
 /// The mesh document of 0.3.0 for `A`, byte for byte: 0.1.2's, with the `describe` endpoint
 /// (spec-0.5.0, 9.6; `describe` sorts before `descriptor`) and, since 0.4.0, the `x_bundles` endpoint
-/// (Build 2 Part 4, P1: an unknown member, prefixed `x_`).
+/// (Build 2 Part 4, P1: an unknown member, prefixed `x_`). Since the round of the what-ifs also the member `whatif_rule` (SPEC 9.6,
+/// provisional; the planner's yes of 28 December, note 28-12).
 const DOC_0_3_0: &str = concat!(
     r#"{"bindings":"https://mesh-a.example/bindings","endpoints":{"#,
     r#""blob":"https://mesh-a.example/blob/{sha256}","#,
@@ -82,7 +83,7 @@ const DOC_0_3_0: &str = concat!(
     r#""whatif":"https://mesh-a.example/whatif","x_bundles":"https://mesh-a.example/bundles","#,
     r#""x_calc":"https://mesh-a.example/x/calc","#,
     r#""x_interval":"https://mesh-a.example/x/interval/{function}"},"#,
-    r#""host":"mesh-a.example","proto":"datumesh/1"}"#
+    r#""host":"mesh-a.example","proto":"datumesh/1","whatif_rule":"as_if_recorded"}"#
 );
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -16,8 +16,8 @@
 //!
 //! The scenario is the value the books would give if the change were recorded: a changed cell is seen so by every read it
 //! belongs to, and overrides that contradict each other are refused. The cells given a value that are not recorded are said
-//! beside the envelope, whose members 5.9 fixes (provisional): with `cells` in each item as `new_cells`, at most ten canonical
-//! calls, and `new_cells_total` when there are more; with `cell` as their number, in a header.
+//! beside the envelope, whose members 5.9 fixes (provisional): with `cells` in each item as `not_recorded`, at most ten canonical
+//! calls, and `not_recorded_total` when there are more; with `cell` as their number, in a header.
 use datumesh_core::json::{self, Value};
 use datumesh_core::{Answer, Cell, CellRef, Checks, CycleFix, ErrorCode, Fault, Scalar, Scenario, Type};
 use datumesh_engine::{EngineError, Figure, Overrides, ScenarioAnswer, ScenarioOverride, Solve};
@@ -30,7 +30,7 @@ use crate::mesh::Inner;
 /// The most cells one request may ask under one set of overrides (provisional).
 pub(crate) const MAX_CELLS: usize = 64;
 
-/// The most cells `new_cells` names.
+/// The most cells `not_recorded` names.
 const MOST_NAMED: usize = 10;
 
 /// How many cells the body asks: what a mesh charges for it.
@@ -86,15 +86,15 @@ fn cell_value(c: &Cell) -> Value {
 
 /// The members of an item of `cells` that name the cells given a value and not recorded, each with a comma before it;
 /// nothing when there is none.
-fn new_cells_members(cells: &[Cell]) -> Vec<u8> {
+fn not_recorded_members(cells: &[Cell]) -> Vec<u8> {
     if cells.is_empty() {
         return Vec::new();
     }
     let call = |c: &Cell| Value::String(call::canonical_call(&c.function_name(), &c.args));
-    let mut out = b",\"new_cells\":".to_vec();
+    let mut out = b",\"not_recorded\":".to_vec();
     out.extend_from_slice(&Value::Array(cells.iter().take(MOST_NAMED).map(call).collect()).to_jcs());
     if cells.len() > MOST_NAMED {
-        out.extend_from_slice(format!(",\"new_cells_total\":{}", cells.len()).as_bytes());
+        out.extend_from_slice(format!(",\"not_recorded_total\":{}", cells.len()).as_bytes());
     }
     out
 }
@@ -177,12 +177,12 @@ impl Inner {
     }
 
     /// `POST /whatif`: the scenario of the body's cell, or of each of its cells, under its overrides (5.9).
-    /// `new_cells`: how many cells the scenario of `cell` gives a value that are not recorded.
-    pub(crate) fn whatif(&self, body: &[u8], principal: Option<&Principal>, new_cells: &mut usize) -> Reply {
+    /// `not_recorded`: how many cells the scenario of `cell` gives a value that are not recorded.
+    pub(crate) fn whatif(&self, body: &[u8], principal: Option<&Principal>, not_recorded: &mut usize) -> Reply {
         let current = json::parse(body).is_ok_and(|v| v.get("asof").is_none());
         self.whole(&self.now(), current, |now, _| {
-            *new_cells = 0;
-            self.whatif_as_of(body, now, principal, new_cells)
+            *not_recorded = 0;
+            self.whatif_as_of(body, now, principal, not_recorded)
         })
     }
 
@@ -212,7 +212,7 @@ impl Inner {
     }
 
     /// [`Inner::whatif`], as of `now` when the body names no asof.
-    fn whatif_as_of(&self, body: &[u8], now: &str, principal: Option<&Principal>, new_cells: &mut usize) -> Reply {
+    fn whatif_as_of(&self, body: &[u8], now: &str, principal: Option<&Principal>, not_recorded: &mut usize) -> Reply {
         let v = match json::parse(body) {
             Ok(v) => v,
             Err(e) => return bad(e.code()),
@@ -315,7 +315,7 @@ impl Inner {
         });
         match answer {
             Ok(a) => {
-                *new_cells = self.not_recorded(&a.new_cells, &a.asof, principal).len();
+                *not_recorded = self.not_recorded(&a.not_recorded, &a.asof, principal).len();
                 let checks = checks.then(|| self.scenario_checks(&a, principal));
                 self.scenario_reply(a, checks)
             }
@@ -380,7 +380,7 @@ impl Inner {
     }
 
     /// The scenario of each of `texts` under `ov` as of `at`: a list of `{"envelope", "request", "status"}` in order, each with
-    /// `new_cells` when there is any, and its checks when `checks`.
+    /// `not_recorded` when there is any, and its checks when `checks`.
     fn whatif_many(
         &self,
         texts: &[&str],
@@ -391,7 +391,7 @@ impl Inner {
         principal: Option<&Principal>,
     ) -> Reply {
         let mut replies: Vec<Option<Reply>> = Vec::with_capacity(texts.len());
-        let mut new_cells: Vec<Vec<u8>> = vec![Vec::new(); texts.len()];
+        let mut not_recorded: Vec<Vec<u8>> = vec![Vec::new(); texts.len()];
         let (mut asked, mut places) = (Vec::new(), Vec::new());
         for (i, text) in texts.iter().enumerate() {
             replies.push(match self.whatif_cell(text, at, principal, false) {
@@ -419,11 +419,11 @@ impl Inner {
             .iter()
             .flatten()
             .next()
-            .map(|a| new_cells_members(&self.not_recorded(&a.new_cells, &a.asof, principal)));
+            .map(|a| not_recorded_members(&self.not_recorded(&a.not_recorded, &a.asof, principal)));
         for (i, answer) in places.into_iter().zip(answers) {
             replies[i] = Some(match answer {
                 Ok(a) => {
-                    new_cells[i] = new.clone().unwrap_or_default();
+                    not_recorded[i] = new.clone().unwrap_or_default();
                     let checks = checks.then(|| self.scenario_checks(&a, principal));
                     self.scenario_reply(a, checks)
                 }
@@ -431,7 +431,7 @@ impl Inner {
             });
         }
         let mut out = b"[".to_vec();
-        for ((text, reply), new) in texts.iter().zip(&replies).zip(&new_cells) {
+        for ((text, reply), new) in texts.iter().zip(&replies).zip(&not_recorded) {
             let Some(reply) = reply else { return envelope::error_reply(ErrorCode::EvalUnavailable) };
             if out.len() > 1 {
                 out.push(b',');
