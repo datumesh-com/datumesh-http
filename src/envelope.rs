@@ -62,8 +62,8 @@ impl Reply {
     }
 
     /// The envelope's `outcome`, when the body is an envelope the mesh wrote. (Its members
-    /// are in JCS order and none before `outcome` holds text, so the first `"outcome":` is
-    /// the envelope's own.)
+    /// are in JCS order, and the text of one before `outcome` has its quotes escaped, so the
+    /// first `"outcome":"` is the envelope's own.)
     pub fn outcome(&self) -> Option<String> {
         self.outcome_str().map(str::to_string)
     }
@@ -123,6 +123,26 @@ pub fn with_resolved(mut reply: Reply, resolved: &datumesh_core::Resolved) -> Re
     members.retain(|(k, _)| k != "resolved");
     members.push(("resolved".into(), member));
     reply.body = Value::Object(members).to_jcs().into();
+    reply
+}
+
+/// `reply`, an answer with a value, with what the checks on its figure's way say (5.5, 16.10): for the reader who asked
+/// alone, so nobody else is served it from a cache.
+pub(crate) fn with_checks(mut reply: Reply, checks: &datumesh_core::Checks) -> Reply {
+    let Ok(Value::Object(mut members)) = json::parse(&reply.body) else { return reply };
+    members.push(("checks".into(), checks.to_value()));
+    reply.body = Value::Object(members).to_jcs().into();
+    reply.cache = Cache::Private;
+    reply.canonical = reply.canonical.map(|url| crate::call::with_checks(&url));
+    reply
+}
+
+/// `reply` without its checks: they were worked out for another reader.
+pub(crate) fn without_checks(mut reply: Reply) -> Reply {
+    if let Ok(Value::Object(mut members)) = json::parse(&reply.body) {
+        members.retain(|(k, _)| k != "checks");
+        reply.body = Value::Object(members).to_jcs().into();
+    }
     reply
 }
 

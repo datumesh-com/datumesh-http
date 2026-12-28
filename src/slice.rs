@@ -20,6 +20,7 @@
 
 use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
+use std::time::Instant;
 
 use arrow_array::{ArrayRef, RecordBatch, StringArray};
 use arrow_schema::{DataType, Field, Schema};
@@ -27,6 +28,7 @@ use datumesh_core::json::{self, Value};
 use datumesh_core::{lexical, Arg, ErrorCode, Scalar, Slice};
 use datumesh_store::{SliceValue, Store};
 
+use crate::apikeys::Principal;
 use crate::call::Target;
 use crate::envelope::{self, Bytes, Cache, Reply};
 use crate::mesh::Inner;
@@ -350,8 +352,10 @@ impl Inner {
         }
     }
 
-    /// Answers a slice request (blocking) in the form asked, with the `Link` to the next page of a whole-slice answer.
-    pub(crate) fn slice(&self, rest: &str, now: &str, form: Form) -> SliceReply {
+    /// Answers a slice request (blocking) in the form asked, with the `Link` to the next page of a whole-slice answer. With
+    /// `dm_checks=1` (16.10) each member of a JSON page has its own `checks`, as `principal` may have them; a CSV or an Arrow
+    /// row has no place for them, so there the parameter is refused.
+    pub(crate) fn slice(&self, rest: &str, now: &str, form: Form, principal: Option<&Principal>) -> SliceReply {
         // The store's barrier first (second review B2): a slice's answer is immutable, so it waits for the writers
         // in flight, and a store that does not answer in time is 503.
         if self.store.barrier().is_err() {
@@ -362,15 +366,18 @@ impl Inner {
             Err(c) => return envelope::bad_request_reply(c).into(),
         };
         q.form = form;
-        let target = match crate::call::resolve(&rest, now, &self.config.aliases, self, true) {
+        if form != Form::Json && crate::call::split_checks(&rest).1 {
+            return envelope::bad_request_reply(ErrorCode::ParseUri).into();
+        }
+        let target = match crate::call::resolve_asking(&rest, now, &self.config.aliases, self, true) {
             Ok(t) => t,
             Err(r) => return self.rejection(r, None).into(),
         };
         let mut next = None;
-        match self.slice_answer(&target, &q, now, &mut next) {
+        match self.slice_answer(&target, &q, now, principal, &mut next) {
             Ok(reply) => SliceReply { reply, next, headers: Vec::new() },
             // A computed method's members are each evaluated.
-            Err(at) => self.computed_slice(&target, at.0, &q, &at.1, now),
+            Err(at) => self.computed_slice(&target, at.0, &q, &at.1, now, principal),
         }
     }
 
@@ -381,6 +388,7 @@ impl Inner {
         target: &Target,
         q: &SliceQuery,
         now: &str,
+        principal: Option<&Principal>,
         next: &mut Option<String>,
     ) -> Result<Reply, Box<(Slice, String)>> {
         if self.foreign.is_foreign(&target.fn_name()) {
@@ -405,7 +413,10 @@ impl Inner {
         }
         let ty = target.bound.descriptor.signature.returns.ty;
         let open = open_args(target);
-        let cache = if target.asof().is_some_and(|x| x <= now) {
+        let cache = if target.checks {
+            // What the checks say is this reader's.
+            Cache::Private
+        } else if target.asof().is_some_and(|x| x <= now) {
             Cache::Immutable
         } else {
             Cache::Public(self.config.ttl.latest_max_age.as_secs())
@@ -501,32 +512,50 @@ impl Inner {
             };
         }
         let limit = q.limit.unwrap_or(self.config.slice_page).clamp(1, crate::config::MAX_SLICE_PAGE);
-        let (members, more) = match self.page_of(&slice, &a, after.as_deref(), limit, ty) {
+        let (mut members, mut more) = match self.page_of(&slice, &a, after.as_deref(), limit, ty) {
             Ok(x) => x,
             Err(c) => return Ok(envelope::error_reply(c)),
         };
         // A page (5.6): the members' envelopes, in key order.
         let mut page = Vec::with_capacity(members.len());
+        let started = Instant::now();
         for m in &members {
-            match self.receipt_info_by_hash(&m.version.receipt_hash) {
-                Some(info) => page.push(crate::envelope::with_fn_hash(
-                    datumesh_core::Answer::ok(info.parsed.clone(), info.trust),
-                    Some(&info.parsed.cell().fn_hash),
-                )),
-                None => {
-                    return Ok(crate::envelope::error_answer_reply(ErrorCode::InputUnavailable, Some(slice.fn_hash())))
+            // Each member's checks are worked out by themselves: past the budget the page ends, and `next` goes on.
+            if target.checks && !page.is_empty() && started.elapsed() >= self.config.budget {
+                break;
+            }
+            let Some(info) = self.receipt_info_by_hash(&m.version.receipt_hash) else {
+                return Ok(crate::envelope::error_answer_reply(ErrorCode::InputUnavailable, Some(slice.fn_hash())));
+            };
+            let member = crate::envelope::with_fn_hash(
+                datumesh_core::Answer::ok(info.parsed.clone(), info.trust),
+                Some(&info.parsed.cell().fn_hash),
+            );
+            if !target.checks {
+                page.push(member);
+                continue;
+            }
+            match member.with_checks(self.checks_at(&m.cell, &a, target.asof().is_none(), principal)) {
+                Ok(member) => page.push(member),
+                Err(_) => {
+                    return Ok(crate::envelope::error_answer_reply(ErrorCode::EvalUnavailable, Some(slice.fn_hash())))
                 }
             }
+        }
+        if page.len() < members.len() {
+            members.truncate(page.len());
+            more = true;
         }
         let next = match members.last().filter(|_| more) {
             Some(last) => {
                 let k = key_of(last, &open);
-                Some(format!(
+                let url = format!(
                     "{}/slice/{}&limit={limit}&after={}",
                     self.config.origin(),
                     target.rest_asof(&a),
                     cursor(&k)
-                ))
+                );
+                Some(if target.checks { crate::call::with_checks(&url) } else { url })
             }
             None => None,
         };

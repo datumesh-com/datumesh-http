@@ -101,10 +101,11 @@ fn rest_of(uri: &Uri, prefix: &str) -> String {
 }
 
 /// Runs `f` on the pool within the request's budget: its reply, or, past the budget, a
-/// `pending` envelope whose job gets the reply when `f` finishes. `f` reports the request
+/// `pending` envelope whose job, of `reader`, gets the reply when `f` finishes. `f` reports the request
 /// description as soon as it knows it.
 async fn within_budget(
     inner: Arc<Inner>,
+    reader: Option<String>,
     f: impl FnOnce(&Inner, &mut dyn FnMut(&crate::call::Target)) -> Reply + Send + 'static,
 ) -> Reply {
     let deadline = tokio::time::Instant::now() + inner.config.budget;
@@ -132,23 +133,29 @@ async fn within_budget(
                 // mesh is slow): the mesh cannot say what it is computing.
                 return envelope::error_reply(ErrorCode::EvalUnavailable);
             };
-            pend(inner, request, task)
+            pend(inner, request, reader, task)
         }
     }
 }
 
-/// The request description of a target: its cell id, asof and pin (spec-0.4.2).
+/// The request description of a target: its cell id, asof and pin (spec-0.4.2), and whether it asks for the checks (16.10).
 pub(crate) fn request_of(t: &crate::call::Target) -> Option<CoreRequest> {
     let r = CoreRequest::new(t.cell_id(), t.asof()).ok()?;
+    let r = if t.checks { r.with_checks() } else { r };
     match &t.pin {
         Some(p) => r.with_pin(p).ok(),
         None => Some(r),
     }
 }
 
-/// A job for a request still running in `task`.
-fn pend(inner: Arc<Inner>, request: CoreRequest, task: tokio::task::JoinHandle<Option<Reply>>) -> Reply {
-    let Some(id) = inner.jobs.create(request.clone()) else {
+/// A job for a request of `reader` still running in `task`.
+fn pend(
+    inner: Arc<Inner>,
+    request: CoreRequest,
+    reader: Option<String>,
+    task: tokio::task::JoinHandle<Option<Reply>>,
+) -> Reply {
+    let Some(id) = inner.jobs.create(request.clone(), reader) else {
         return envelope::error_reply(ErrorCode::EvalUnavailable);
     };
     let poll = format!("{}/jobs/{id}", inner.config.origin());
@@ -221,7 +228,7 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
 
 /// The envelope of a cell.
 #[utoipa::path(get, path = "/cell/{cell}",
-    params(("cell" = String, Path, description = "A cell URI's rest (SPEC 5.3), byte for byte, `asof` included; or a call (SPEC 15.3's read syntax, URL-encoded) with an optional `?asof=`.")),
+    params(("cell" = String, Path, description = "A cell URI's rest (SPEC 5.3), byte for byte, `asof` included; or a call (SPEC 15.3's read syntax, URL-encoded) with an optional `?asof=`. With `dm_checks=1` as the last parameter of the query (SPEC 16.10, provisional) an answer with a value has `checks`, what the checks on the figure's way say to this reader.")),
     responses(
         (status = 200, description = "`ok` or `stale`", content_type = "application/json"),
         (status = 202, description = "`pending`: poll the job (SPEC 5.5)", content_type = "application/json"),
@@ -245,7 +252,8 @@ async fn cell(State(mesh): State<Mesh>, uri: Uri, headers: HeaderMap, req: Reque
         Ok(()) => {
             let rest = rest_of(&uri, "/cell/");
             let p = principal.clone();
-            let r = within_budget(inner.clone(), move |i, on| {
+            let reader = inner.reader_of(p.as_ref());
+            let r = within_budget(inner.clone(), reader, move |i, on| {
                 let now = i.now();
                 i.answer(&rest, p.as_ref(), i, &now, on)
             })
@@ -503,7 +511,7 @@ async fn batch(inner: Arc<Inner>, items: Vec<String>, principal: Option<Principa
             open2
                 .iter()
                 .map(|k| {
-                    crate::call::resolve(&items2[*k], &now2, &i2.config.aliases, &memo, false)
+                    crate::call::resolve_asking(&items2[*k], &now2, &i2.config.aliases, &memo, false)
                         .ok()
                         .and_then(|t| request_of(&t))
                 })
@@ -513,10 +521,11 @@ async fn batch(inner: Arc<Inner>, items: Vec<String>, principal: Option<Principa
         .unwrap_or_default();
     let poll_base = format!("{}/jobs/", inner.config.origin());
     let est = inner.jobs.estimate(inner.config.budget.as_secs());
+    let reader = inner.reader_of(principal.as_ref());
     let mut jobs: Vec<Option<String>> = vec![None; n];
     for (i, k) in open.iter().enumerate() {
         let reply = match requests.get(i).cloned().flatten() {
-            Some(req) => match inner.jobs.create(req.clone()) {
+            Some(req) => match inner.jobs.create(req.clone(), reader.clone()) {
                 Some(id) => {
                     let p = Pending::new(&id, est, &format!("{poll_base}{id}"), req);
                     jobs[*k] = Some(id);
@@ -742,7 +751,7 @@ impl Inner {
 /// The members of a slice.
 #[utoipa::path(get, path = "/slice/{cell}",
     params(
-        ("cell" = String, Path, description = "A slice: a cell URI's rest or a call with `*` for open arguments, of a stored function or of a computed method whose definition lists the ids of those arguments (`extent`; ids with no value are left out and counted in `left_out`, whose `stops` gives the texts of those that stopped, provisional); `?asof=`, `limit=` (JSON, default 1,000, at most 10,000), `after=` (the cursor of the previous page)."),
+        ("cell" = String, Path, description = "A slice: a cell URI's rest or a call with `*` for open arguments, of a stored function or of a computed method whose definition lists the ids of those arguments (`extent`; ids with no value are left out and counted in `left_out`, whose `stops` gives the texts of those that stopped, provisional); `?asof=`, `limit=` (JSON, default 1,000, at most 10,000), `after=` (the cursor of the previous page); `dm_checks=1`, last (JSON only, provisional): each member has its own `checks`."),
     ),
     responses(
         (status = 200, description = "JSON page of members, or with `Accept: application/vnd.apache.arrow.stream` an Arrow IPC stream", content_type = "application/json"),
@@ -751,7 +760,7 @@ impl Inner {
     ))]
 async fn slice(State(mesh): State<Mesh>, uri: Uri, headers: HeaderMap, req: Request) -> Response {
     let inner = mesh.inner.clone();
-    let (client, _) = match who(&inner, &headers, peer_of(&req)) {
+    let (client, principal) = match who(&inner, &headers, peer_of(&req)) {
         Ok(x) => x,
         Err(r) => return to_response(r),
     };
@@ -785,7 +794,7 @@ async fn slice(State(mesh): State<Mesh>, uri: Uri, headers: HeaderMap, req: Requ
         .clone()
         .run(move || {
             let now = inner.now();
-            inner.slice(&rest, &now, form)
+            inner.slice(&rest, &now, form, principal.as_ref())
         })
         .await
         .unwrap_or_else(|| envelope::error_reply(ErrorCode::EvalUnavailable).into());
@@ -988,8 +997,13 @@ async fn explain(State(mesh): State<Mesh>, uri: Uri, headers: HeaderMap, req: Re
         }
         rest = if kept.is_empty() { p.to_string() } else { format!("{p}?{}", kept.join("&")) };
     }
+    // The checks are asked at `/cell` and `/slice` (16.10): here the name is as reserved as any `dm_` one.
+    if crate::call::split_checks(&rest).1 {
+        return to_response(envelope::bad_request_reply(ErrorCode::CanonArgName));
+    }
     let depth = depth.min(16);
-    let r = within_budget(inner, move |i, on| {
+    let reader = inner.reader_of(principal.as_ref());
+    let r = within_budget(inner, reader, move |i, on| {
         let now = i.now();
         let r = i.answer(&rest, principal.as_ref(), i, &now, on);
         if r.status != 200 {
@@ -1192,9 +1206,12 @@ async fn job(State(mesh): State<Mesh>, Path(id): Path<String>, headers: HeaderMa
     if !valid {
         return unknown();
     }
-    match inner.jobs.poll(&id) {
+    match inner.jobs.poll(&id, inner.reader_of(principal.as_ref()).as_deref()) {
         Poll::Unknown => unknown(),
-        Poll::Done(r) => to_response(inner.kept_for(r, principal.as_ref())),
+        Poll::Done(r, own) => {
+            let r = if own { r } else { envelope::without_checks(r) };
+            to_response(inner.kept_for(r, principal.as_ref()))
+        }
         Poll::Running(request, elapsed) => {
             let poll = format!("{}/jobs/{id}", inner.config.origin());
             match Pending::new(&id, inner.jobs.estimate(elapsed), &poll, request) {
@@ -1596,7 +1613,7 @@ const LISTS_MISSED: &str = "datumesh-lists-missed";
 /// `POST /whatif` (spec-0.6.0, 5.9): the scenario of a cell under overrides, labelled a scenario,
 /// never a fact.
 #[utoipa::path(post, path = "/whatif",
-    request_body(content = String, description = "The JSON of 5.9: `cell`, `asof`?, `overrides`, `solve`?; or `cells`, a list of at most 64, in place of `cell` (provisional, no `solve`)", content_type = "application/json"),
+    request_body(content = String, description = "The JSON of 5.9: `cell`, `asof`?, `overrides`, `solve`?; or `cells`, a list of at most 64, in place of `cell` (provisional, no `solve`); `checks`?, `true` (SPEC 16.10, provisional)", content_type = "application/json"),
     responses(
         (status = 200, description = "`scenario`: `{asof, cell, overrides, type, value[, solved]}`, no receipt; with `cells`, a list of `{envelope, request, status}` in the order asked, with `lists_missed` (provisional) when a figure reads a list that the overrides do not reach", content_type = "application/json"),
         (status = 400, description = "`bad_request`", content_type = "application/json"),
@@ -1651,7 +1668,7 @@ async fn whatif(State(mesh): State<Mesh>, headers: HeaderMap, req: Request) -> R
 /// scope: the value, its type, the formula and its canonical form, the asof and the lineage of the
 /// cells read. Nothing is written: no receipt, no version, no binding.
 #[utoipa::path(post, path = "/x/calc",
-    request_body(content = String, description = "`{\"formula\": <body>, \"asof\"?: <instant>}`; the body is at most 4096 bytes", content_type = "application/json"),
+    request_body(content = String, description = "`{\"formula\": <body>, \"asof\"?: <instant>, \"checks\"?: true}` (`checks`: SPEC 16.10, provisional); the body is at most 4096 bytes", content_type = "application/json"),
     responses(
         (status = 200, description = "`kind: calculation`: `{outcome, kind, value, type, unit?, formula, canonical, asof, lineage}`, no receipt, no trust; `lineage` is `[{call, receipt, publisher, trust}]`", content_type = "application/json"),
         (status = 400, description = "`bad_request`, with the code (a request code, or a formula's `E_FORMULA_*`)", content_type = "application/json"),

@@ -18,7 +18,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use datumesh_core::json::{self, Value};
-use datumesh_core::{Answer, ErrorCode, Fault, Receipt, Scalar, Slice, Stopped, Type};
+use datumesh_core::{Answer, Cell, ErrorCode, Fault, Receipt, Scalar, Slice, Stopped, Type};
+use datumesh_engine::Figure;
 use datumesh_formula::definition::{add_object_lists, Callees};
 use datumesh_formula::eval::{self, Args, Binding, CellKey, PatternArg, SliceKey, Stop, Version, World};
 use datumesh_formula::{check_descriptor, define, read_names, Code, Compiled, Env, Function, Signature};
@@ -99,6 +100,17 @@ pub(crate) struct Run<'a> {
     stop: Option<Stopped>,
     /// Whether the functions of the slices asked about can stop.
     stops: HashMap<String, bool>,
+    /// The cells the formula itself reads, when its checks are asked for (16.10).
+    reads: Option<Reads>,
+}
+
+/// The cells a formula reads, not those that their own formulas read: each once, with its instant when that is earlier than
+/// the calculation's.
+#[derive(Default)]
+struct Reads {
+    cells: Vec<(Cell, Option<String>)>,
+    /// The cells there, by id and instant, and the lists, by key.
+    seen: HashSet<(String, Option<String>)>,
 }
 
 /// The call of a cell: `<name>(<arg>: <literal>, ...)`, as a formula writes it.
@@ -149,6 +161,38 @@ impl<'a> Run<'a> {
             said: None,
             stop: None,
             stops: HashMap::new(),
+            reads: None,
+        }
+    }
+
+    /// Notes that the formula itself reads the cell of the function `hash` named `name` at `args`, as of `at`: whether or
+    /// not it has a value.
+    fn reads_cell(&mut self, name: &str, hash: &str, args: &Args, at: &str) {
+        let own = self.depth == 0;
+        let Some(reads) = self.reads.as_mut().filter(|_| own) else { return };
+        let (ns, fn_name) = name.rsplit_once('/').unwrap_or(("", name));
+        let cell = Cell {
+            ns: ns.to_string(),
+            fn_name: fn_name.to_string(),
+            fn_hash: hash.to_string(),
+            args: testrun::core_args(args),
+        };
+        let at = (at < self.asof.as_str()).then(|| at.to_string());
+        if reads.seen.insert((cell.id(), at.clone())) {
+            reads.cells.push((cell, at));
+        }
+    }
+
+    /// Notes that the formula itself reads the list `key` of recorded cells: the function `hash` named `name` at each of
+    /// `members`.
+    fn reads_list<'m>(&mut self, key: String, name: &str, hash: &str, members: impl Iterator<Item = &'m Args>) {
+        let own = self.depth == 0;
+        if !self.reads.as_mut().filter(|_| own).is_some_and(|r| r.seen.insert((key, None))) {
+            return;
+        }
+        let at = self.asof.clone();
+        for args in members {
+            self.reads_cell(name, hash, args, &at);
         }
     }
 
@@ -376,6 +420,7 @@ impl Run<'_> {
         if let Some(e) = self.refusal(&cell.name, &id) {
             return Err(Stop::World(e));
         }
+        self.reads_cell(&cell.name, hash, &cell.args, &t);
         let b = self.compile(&cell.name, hash).map_err(Stop::World)?;
         let call = call_of(&cell.name, &cell.args);
         let Some(c) = &b.compiled else {
@@ -540,15 +585,17 @@ impl World for Run<'_> {
         } else {
             // A slice read once per run is remembered (7a (iii)); its fuel is charged below, on every read.
             let key = format!("{slice:?}|{hash}");
-            match self.members.get(&key) {
+            let found = match self.members.get(&key) {
                 Some(m) => m.clone(),
                 None => {
                     let f = b.function.clone();
                     let m = self.stored_members(slice, &hash, &f).map_err(Stop::World)?;
-                    self.members.insert(key, m.clone());
+                    self.members.insert(key.clone(), m.clone());
                     m
                 }
-            }
+            };
+            self.reads_list(key, &slice.name, &hash, found.iter().map(|(args, _)| args));
+            found
         };
         self.charge(members.len() as u64)?;
         Ok(members)
@@ -577,6 +624,8 @@ impl World for Run<'_> {
         }
         let found = self.store.slice_values(&rows, &self.asof).map_err(|e| Stop::World(store_err(e)))?;
         let members = self.listed(&slice.name, &found).map_err(Stop::World)?;
+        let key = format!("{slice:?}|{}|{value:?}", rows.fn_hash());
+        self.reads_list(key, &slice.name, rows.fn_hash(), members.iter().map(|(args, _)| args));
         self.charge(members.len() as u64)?;
         Ok(members)
     }
@@ -595,6 +644,13 @@ impl World for Run<'_> {
         let found = self.store.slice_values_at(&cells, &at, &self.asof).map_err(|e| Stop::World(store_err(e)))?;
         if found.len() > FUEL.saturating_sub(self.used) as usize {
             return Err(Stop::World(CalcError::Budget));
+        }
+        // Those found are read, also when a key has none and the read fails.
+        if self.reads.is_some() {
+            let asof = self.asof.clone();
+            for v in &found {
+                self.reads_cell(&slice.name, cells.fn_hash(), &testrun::plain_args(&v.cell.args), &asof);
+            }
         }
         // Every key has at least one cell with a value.
         let with: HashSet<Vec<Scalar>> = found.iter().filter_map(|v| at.key_of(&v.cell.args)).collect();
@@ -625,6 +681,7 @@ impl World for Run<'_> {
                 cell.name
             ))));
         }
+        self.reads_cell(&cell.name, &hash, &cell.args, &t);
         let members = self.store.versions_between(&id, from, to, &t).map_err(|e| Stop::World(store_err(e)))?;
         let mut out = Vec::with_capacity(members.len());
         for m in members {
@@ -728,9 +785,14 @@ impl Inner {
             Err(e) => return bad(e.code()),
         };
         let Value::Object(members) = &v else { return bad(ErrorCode::Schema) };
-        if members.iter().any(|(k, _)| !matches!(k.as_str(), "formula" | "asof")) {
+        if members.iter().any(|(k, _)| !matches!(k.as_str(), "formula" | "asof" | "checks")) {
             return bad(ErrorCode::Schema);
         }
+        let checks = match v.get("checks") {
+            None => false,
+            Some(Value::Bool(true)) => true,
+            Some(_) => return bad(ErrorCode::Schema),
+        };
         let Some(formula) = v.get("formula").and_then(Value::as_str) else { return bad(ErrorCode::Schema) };
         let asof = match v.get("asof") {
             None => None,
@@ -745,6 +807,7 @@ impl Inner {
         if formula.len() > MAX_FORMULA {
             return too_large_reply();
         }
+        let current = asof.is_none();
         let at = asof.unwrap_or_else(|| self.now());
         // The store's barrier first (second review B2): the body's reads wait for the writers in flight.
         if self.store.barrier().is_err() {
@@ -829,6 +892,7 @@ impl Inner {
             Err(_) => return envelope::error_reply(ErrorCode::EvalUnavailable),
         };
         let mut run = Run::new(self, store, &at, principal);
+        run.reads = checks.then(Reads::default);
         match eval::evaluate(&compiled, &function, &Args::new(), &at, &mut run) {
             Ok(o) => {
                 let mut out = vec![
@@ -858,6 +922,11 @@ impl Inner {
                     })
                     .collect();
                 out.push(("lineage".into(), Value::Array(lineage)));
+                // It is no method, and has the checks of what it reads (16.10).
+                if let Some(reads) = &run.reads {
+                    let said = self.checks_of(Figure::Reads(&reads.cells), &at, current, principal);
+                    out.push(("checks".into(), said.to_value()));
+                }
                 Reply::json(200, Value::Object(out).to_jcs(), Cache::NoStore)
             }
             Err(Stop::Code(Code::Stop)) => {

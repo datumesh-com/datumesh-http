@@ -150,6 +150,7 @@ pub mod call;
 mod catalog;
 pub mod catalog_build;
 mod catalog_view;
+pub mod checks;
 pub mod client;
 mod computed_slice;
 pub mod config;

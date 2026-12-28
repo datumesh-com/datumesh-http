@@ -48,6 +48,9 @@ pub fn cache_mb_of(v: Option<String>) -> Result<usize, ConfigError> {
 pub const DEFAULT_POOL_SIZE: usize = 32;
 /// The default bound on a `POST /cells` batch.
 pub const DEFAULT_BATCH_MAX: usize = 1000;
+/// The default of [`Config::checks_max`] (`DATUMESH_CHECKS_MAX`): 200 accounts over a year of days are 73,000 cells; a walk
+/// of this many holds about 100 MB while it runs, and no other evaluation runs beside it. Provisional.
+pub const DEFAULT_CHECKS_MAX: u64 = 100_000;
 /// The default number of members in one JSON page of `GET /slice`.
 pub const DEFAULT_SLICE_PAGE: usize = 1000;
 
@@ -260,6 +263,10 @@ pub struct Config {
     pub catalog_max: usize,
     /// The depth of `GET /explain` by default (default 4; at most 16 with `depth=`).
     pub explain_depth: usize,
+    /// The most cells of a figure's way that are looked at for its checks (SPEC 16.10; default 100,000;
+    /// `DATUMESH_CHECKS_MAX`). Past it the answer's `checks` says `unfinished`. The engine's work limit bounds the same walk
+    /// by what it costs. Provisional.
+    pub checks_max: u64,
     /// The most jobs held at once, running or done (default 10,000).
     pub max_jobs: usize,
     /// The most members an evaluation started by a request may store as a manifest (default 0:
@@ -415,6 +422,7 @@ impl Config {
             slice_max: MAX_SLICE_MEMBERS,
             catalog_max: crate::catalog_build::DEFAULT_CATALOG_MAX,
             explain_depth: 4,
+            checks_max: DEFAULT_CHECKS_MAX,
             max_jobs: 10_000,
             manifest_store_max: 0,
             barrier_timeout: DEFAULT_BARRIER_TIMEOUT,
@@ -511,6 +519,7 @@ impl Config {
         c.slice_max = num("DATUMESH_SLICE_MAX", c.slice_max)?;
         c.catalog_max = catalog_max_of(get("DATUMESH_CATALOG_MAX"))?;
         c.explain_depth = num("DATUMESH_EXPLAIN_DEPTH", c.explain_depth)?;
+        c.checks_max = num("DATUMESH_CHECKS_MAX", c.checks_max as usize)? as u64;
         c.max_jobs = num("DATUMESH_MAX_JOBS", c.max_jobs)?;
         c.manifest_store_max = num("DATUMESH_MANIFEST_STORE_MAX", c.manifest_store_max)?;
         c.barrier_timeout = barrier_timeout_of(get("DATUMESH_BARRIER_TIMEOUT_MS"))?;

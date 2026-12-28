@@ -147,11 +147,14 @@ pub fn datumesh_http::call::Bindings::lookup(&self, &str, &str, &str) -> core::r
 pub fn datumesh_http::call::Bindings::lookup_read(&self, &str, &str, &str, bool) -> core::result::Result<core::option::Option<alloc::string::String>, datumesh_core::error::ErrorCode>
 pub fn datumesh_http::call::Bindings::pinned(&self, &str) -> core::result::Result<core::option::Option<alloc::rcs::arc::Arc<datumesh_http::call::Bound>>, datumesh_core::error::ErrorCode>
 pub fn datumesh_http::call::Bindings::remember(&self, &str, &alloc::rcs::arc::Arc<datumesh_http::call::Target>)
+pub fn datumesh_http::call::canonical_asof(&str) -> alloc::string::String
 pub fn datumesh_http::call::format_pinned(&datumesh_core::model::Reference) -> alloc::string::String
 pub fn datumesh_http::call::is_call(&str) -> bool
 pub fn datumesh_http::call::resolve(&str, &str, &alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>, &dyn datumesh_http::call::Bindings, bool) -> core::result::Result<alloc::rcs::arc::Arc<datumesh_http::call::Target>, datumesh_http::call::Rejection>
 pub fn datumesh_http::call::resolve_call(&str, &str, &alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>, &dyn datumesh_http::call::Bindings, bool) -> core::result::Result<alloc::rcs::arc::Arc<datumesh_http::call::Target>, datumesh_http::call::Rejection>
 pub fn datumesh_http::call::resolve_uri(&str, &str, &dyn datumesh_http::call::Bindings, bool) -> core::result::Result<alloc::rcs::arc::Arc<datumesh_http::call::Target>, datumesh_http::call::Rejection>
+pub fn datumesh_http::call::split_checks(&str) -> (&str, bool)
+pub fn datumesh_http::call::with_checks(&str) -> alloc::string::String
 pub mod datumesh_http::catalog_build
 #[non_exhaustive] pub struct datumesh_http::catalog_build::CatalogBuilt
 pub datumesh_http::catalog_build::CatalogBuilt::cells: u64
@@ -166,6 +169,34 @@ pub fn datumesh_http::catalog_build::CatalogBuilt::fmt(&self, &mut core::fmt::Fo
 impl core::marker::StructuralPartialEq for datumesh_http::catalog_build::CatalogBuilt
 pub const datumesh_http::catalog_build::DEFAULT_CATALOG_MAX: usize
 pub fn datumesh_http::catalog_build::catalog_build_with<S: datumesh_store::Store + ?core::marker::Sized>(&S, &datumesh_core::sign::SigningKey, &str, &str, &datumesh_http::publish::PublishOptions) -> core::result::Result<datumesh_http::catalog_build::CatalogBuilt, datumesh_http::publish::PublishError>
+pub mod datumesh_http::checks
+#[non_exhaustive] pub enum datumesh_http::checks::Unsaid
+pub datumesh_http::checks::Unsaid::Cell
+pub datumesh_http::checks::Unsaid::Mesh
+impl core::clone::Clone for datumesh_http::checks::Unsaid
+pub fn datumesh_http::checks::Unsaid::clone(&self) -> Self
+impl core::cmp::Eq for datumesh_http::checks::Unsaid
+impl core::cmp::PartialEq for datumesh_http::checks::Unsaid
+pub fn datumesh_http::checks::Unsaid::eq(&self, &Self) -> bool
+impl core::fmt::Debug for datumesh_http::checks::Unsaid
+pub fn datumesh_http::checks::Unsaid::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for datumesh_http::checks::Unsaid
+impl core::marker::StructuralPartialEq for datumesh_http::checks::Unsaid
+pub struct datumesh_http::checks::ClassesThere
+impl datumesh_http::checks::ClassesThere
+pub fn datumesh_http::checks::ClassesThere::clear(&self)
+pub fn datumesh_http::checks::ClassesThere::has_check(&self, &datumesh_http::client::Client, &str, &str, core::option::Option<&str>) -> core::option::Option<bool>
+pub fn datumesh_http::checks::ClassesThere::new(core::time::Duration) -> datumesh_http::checks::ClassesThere
+impl core::fmt::Debug for datumesh_http::checks::ClassesThere
+pub fn datumesh_http::checks::ClassesThere::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub trait datumesh_http::checks::OtherMeshes: core::marker::Send + core::marker::Sync
+pub fn datumesh_http::checks::OtherMeshes::any(&self) -> bool
+pub fn datumesh_http::checks::OtherMeshes::checks(&self, &datumesh_core::model::Cell, core::option::Option<&str>) -> core::result::Result<datumesh_core::checks::Checks, datumesh_http::checks::Unsaid>
+pub fn datumesh_http::checks::OtherMeshes::says(&self, &str, core::option::Option<&str>) -> bool
+impl datumesh_http::checks::OtherMeshes for datumesh_http::foreign::Foreign
+pub fn datumesh_http::foreign::Foreign::checks(&self, &datumesh_core::model::Cell, core::option::Option<&str>) -> core::result::Result<datumesh_core::checks::Checks, datumesh_http::checks::Unsaid>
+pub fn datumesh_http::foreign::Foreign::says(&self, &str, core::option::Option<&str>) -> bool
+pub fn datumesh_http::checks::class_of(&str) -> core::option::Option<(&str, &str)>
 pub mod datumesh_http::client
 pub struct datumesh_http::client::Client
 impl datumesh_http::client::Client
@@ -174,6 +205,8 @@ pub fn datumesh_http::client::Client::batch(&self, &str, &[alloc::string::String
 pub fn datumesh_http::client::Client::binding(&self, &str, &str, core::option::Option<&str>) -> core::result::Result<core::option::Option<datumesh_http::client::RemoteBinding>, datumesh_http::client::ClientError>
 pub fn datumesh_http::client::Client::blob(&self, &str, &str) -> core::result::Result<alloc::vec::Vec<u8>, datumesh_http::client::ClientError>
 pub fn datumesh_http::client::Client::cell(&self, &str, &str, &datumesh_core::envelope::Request) -> core::result::Result<datumesh_http::client::Fetched, datumesh_http::client::ClientError>
+pub fn datumesh_http::client::Client::cell_with_checks(&self, &str, &datumesh_core::model::Cell, core::option::Option<&str>) -> core::result::Result<datumesh_http::client::Fetched, datumesh_http::client::ClientError>
+pub fn datumesh_http::client::Client::class(&self, &str, &str, core::option::Option<&str>) -> core::result::Result<core::option::Option<datumesh_core::class::ClassDescriptor>, datumesh_http::client::ClientError>
 pub fn datumesh_http::client::Client::descriptor(&self, &str, &str) -> core::result::Result<alloc::vec::Vec<u8>, datumesh_http::client::ClientError>
 pub fn datumesh_http::client::Client::get(&self, &str, u64) -> core::result::Result<(u16, alloc::vec::Vec<u8>), alloc::string::String>
 pub fn datumesh_http::client::Client::key_document(&self, &str, bool) -> core::result::Result<datumesh_core::keys::KeyDoc, datumesh_http::client::ClientError>
@@ -227,6 +260,8 @@ pub struct datumesh_http::client::Fetched
 pub datumesh_http::client::Fetched::answer: datumesh_core::answer::Answer
 pub datumesh_http::client::Fetched::body: alloc::vec::Vec<u8>
 pub datumesh_http::client::Fetched::status: u16
+impl datumesh_http::client::Fetched
+pub fn datumesh_http::client::Fetched::checks_said(&self) -> core::result::Result<datumesh_core::checks::Checks, datumesh_http::checks::Unsaid>
 impl core::clone::Clone for datumesh_http::client::Fetched
 pub fn datumesh_http::client::Fetched::clone(&self) -> Self
 impl core::fmt::Debug for datumesh_http::client::Fetched
@@ -328,6 +363,7 @@ pub datumesh_http::config::Config::catalog: alloc::collections::btree::map::BTre
 pub datumesh_http::config::Config::catalog_first_build_delay: core::time::Duration
 pub datumesh_http::config::Config::catalog_max: usize
 pub datumesh_http::config::Config::catalog_refresh: core::time::Duration
+pub datumesh_http::config::Config::checks_max: u64
 pub datumesh_http::config::Config::contact: core::option::Option<alloc::string::String>
 pub datumesh_http::config::Config::cross_mesh: bool
 pub datumesh_http::config::Config::cross_mesh_hosts: core::option::Option<alloc::vec::Vec<alloc::string::String>>
@@ -445,6 +481,7 @@ pub const datumesh_http::config::DEFAULT_BARRIER_TIMEOUT: core::time::Duration
 pub const datumesh_http::config::DEFAULT_BATCH_MAX: usize
 pub const datumesh_http::config::DEFAULT_BUDGET: core::time::Duration
 pub const datumesh_http::config::DEFAULT_CACHE_MB: usize
+pub const datumesh_http::config::DEFAULT_CHECKS_MAX: u64
 pub const datumesh_http::config::DEFAULT_POOL_SIZE: usize
 pub const datumesh_http::config::DEFAULT_SLICE_PAGE: usize
 pub const datumesh_http::config::MAX_SLICE_MEMBERS: usize
@@ -606,6 +643,7 @@ impl datumesh_http::foreign::CrossMesh
 pub fn datumesh_http::foreign::CrossMesh::new(alloc::rcs::arc::Arc<dyn datumesh_engine::runtime::Runtime>, alloc::rcs::arc::Arc<datumesh_http::foreign::Foreign>) -> datumesh_http::foreign::CrossMesh
 impl datumesh_engine::runtime::Runtime for datumesh_http::foreign::CrossMesh
 pub fn datumesh_http::foreign::CrossMesh::asof_dependent(&self, &datumesh_core::descriptor::FunctionDescriptor) -> bool
+pub fn datumesh_http::foreign::CrossMesh::catches(&self, &datumesh_core::descriptor::FunctionDescriptor) -> bool
 pub fn datumesh_http::foreign::CrossMesh::evaluate(&self, &datumesh_core::descriptor::FunctionDescriptor, &datumesh_core::model::Cell, &mut dyn datumesh_engine::runtime::Inputs, &mut datumesh_engine::runtime::Budget) -> core::result::Result<datumesh_core::model::Scalar, datumesh_engine::error::EvalError>
 pub fn datumesh_http::foreign::CrossMesh::lang(&self) -> &str
 pub fn datumesh_http::foreign::CrossMesh::stopping(&self, &datumesh_core::descriptor::FunctionDescriptor) -> datumesh_engine::runtime::Stopping
@@ -622,6 +660,9 @@ pub fn datumesh_http::foreign::Foreign::mesh(&self, &str) -> core::result::Resul
 pub fn datumesh_http::foreign::Foreign::prepare(&self, &datumesh_core::model::Cell, bool, core::option::Option<&str>) -> core::result::Result<(), datumesh_http::foreign::ForeignError>
 pub fn datumesh_http::foreign::Foreign::refresh_deps(&self, &str, &str) -> core::result::Result<bool, datumesh_http::foreign::ForeignError>
 pub fn datumesh_http::foreign::Foreign::take_invalidated(&self) -> alloc::vec::Vec<alloc::string::String>
+impl datumesh_http::checks::OtherMeshes for datumesh_http::foreign::Foreign
+pub fn datumesh_http::foreign::Foreign::checks(&self, &datumesh_core::model::Cell, core::option::Option<&str>) -> core::result::Result<datumesh_core::checks::Checks, datumesh_http::checks::Unsaid>
+pub fn datumesh_http::foreign::Foreign::says(&self, &str, core::option::Option<&str>) -> bool
 impl core::fmt::Debug for datumesh_http::foreign::Foreign
 pub fn datumesh_http::foreign::Foreign::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct datumesh_http::foreign::KeyCache
@@ -960,6 +1001,7 @@ pub datumesh_http::Config::catalog: alloc::collections::btree::map::BTreeMap<all
 pub datumesh_http::Config::catalog_first_build_delay: core::time::Duration
 pub datumesh_http::Config::catalog_max: usize
 pub datumesh_http::Config::catalog_refresh: core::time::Duration
+pub datumesh_http::Config::checks_max: u64
 pub datumesh_http::Config::contact: core::option::Option<alloc::string::String>
 pub datumesh_http::Config::cross_mesh: bool
 pub datumesh_http::Config::cross_mesh_hosts: core::option::Option<alloc::vec::Vec<alloc::string::String>>
@@ -1031,6 +1073,8 @@ pub fn datumesh_http::Mesh::uptime(&self) -> core::time::Duration
 pub fn datumesh_http::Mesh::verify(&self, &[u8], bool, core::option::Option<&[u8]>) -> datumesh_http::Verified
 pub fn datumesh_http::Mesh::verify_offered(&self, &[u8], core::option::Option<&datumesh_core::json::Value>, core::option::Option<&[u8]>) -> datumesh_http::Verified
 impl datumesh_http::Mesh
+pub fn datumesh_http::Mesh::checks<'a>(&self, impl core::convert::Into<datumesh_engine::checks::Figure<'a>>, &str, bool, core::option::Option<&datumesh_http::apikeys::Principal>) -> datumesh_core::checks::Checks
+impl datumesh_http::Mesh
 pub fn datumesh_http::Mesh::router(&self) -> axum::routing::Router
 pub async fn datumesh_http::Mesh::serve(&self, tokio::net::tcp::listener::TcpListener, impl core::future::future::Future<Output = ()> + core::marker::Send + 'static) -> core::io::error::Result<()>
 impl core::clone::Clone for datumesh_http::Mesh
@@ -1046,6 +1090,7 @@ pub fn datumesh_http::MeshBuilder::fuel(self, u64) -> Self
 pub fn datumesh_http::MeshBuilder::keep_at_limit(self, bool) -> Self
 pub fn datumesh_http::MeshBuilder::licence(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn datumesh_http::MeshBuilder::memo_capacity(self, usize) -> Self
+pub fn datumesh_http::MeshBuilder::other_meshes(self, alloc::rcs::arc::Arc<dyn datumesh_http::checks::OtherMeshes>) -> Self
 pub fn datumesh_http::MeshBuilder::runtime(self, alloc::rcs::arc::Arc<dyn datumesh_engine::runtime::Runtime>) -> Self
 pub fn datumesh_http::MeshBuilder::signing_key(self, datumesh_core::sign::SigningKey) -> Self
 pub fn datumesh_http::MeshBuilder::signing_key_file(self, impl core::convert::Into<std::path::PathBuf>) -> Self

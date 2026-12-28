@@ -7,7 +7,7 @@
 //! envelope its `/cell` request would have had, bound to the original request.
 //!
 //! Since http 0.6.1 (CONTRACT-patch-0.6.1 item 4) the table is also indexed by request (cell
-//! id, asof and pin): a request matching a job is answered from it. The index holds at most
+//! id, asof, pin and whether it asks for the checks): a request matching a job is answered from it. The index holds at most
 //! one entry per job held and is pruned with the table.
 //!
 //! Jobs live in the process: a restart forgets them, and a client then gets `E_JOB_UNKNOWN`
@@ -25,6 +25,8 @@ use crate::envelope::Reply;
 
 struct Job {
     request: Request,
+    /// Who asked, for an answer that depends on it: the checks beside a figure (16.10).
+    reader: Option<String>,
     created: Instant,
     result: Option<Reply>,
     completed: Option<Instant>,
@@ -35,8 +37,9 @@ struct Job {
 pub(crate) enum Poll {
     /// Still running: the original request and the seconds it has run.
     Running(Request, u64),
-    /// Done: its envelope.
-    Done(Reply),
+    /// Done: its envelope, and whether all of it is for the one who polls: the checks in it (16.10) were worked out for the
+    /// reader who asked.
+    Done(Reply, bool),
     /// Unknown or expired.
     Unknown,
 }
@@ -116,8 +119,9 @@ impl Jobs {
         }
     }
 
-    /// A new job for `request`; `None` when the table is full (of running jobs).
-    pub(crate) fn create(&self, request: Request) -> Option<String> {
+    /// A new job for `request` of `reader` ([`crate::mesh::Inner::reader_of`]); `None` when the table is full (of running
+    /// jobs).
+    pub(crate) fn create(&self, request: Request, reader: Option<String>) -> Option<String> {
         let mut b = [0u8; 32];
         getrandom::fill(&mut b).ok()?;
         let id = datumesh_core::lexical::to_hex(&b);
@@ -130,7 +134,8 @@ impl Jobs {
             }
         }
         t.by_request.insert(request.clone(), id.clone());
-        t.jobs.insert(id.clone(), Job { request, created: now, result: None, completed: None, first_served: None });
+        let job = Job { request, reader, created: now, result: None, completed: None, first_served: None };
+        t.jobs.insert(id.clone(), job);
         self.created.fetch_add(1, Ordering::Relaxed);
         Some(id)
     }
@@ -157,14 +162,18 @@ impl Jobs {
 
     /// The job a request matching `request` is answered from (4a): a running job for any
     /// request; a done job only when the request names an asof (`named_asof`), and then
-    /// counting as served (its TTL starts now, if it has not started). `None`: evaluate.
-    pub(crate) fn reuse(&self, request: &Request, named_asof: bool) -> Option<Reuse> {
+    /// counting as served (its TTL starts now, if it has not started). One that asks for the checks
+    /// (16.10) matches only a job of the same `reader`. `None`: evaluate.
+    pub(crate) fn reuse(&self, request: &Request, named_asof: bool, reader: Option<&str>) -> Option<Reuse> {
         let now = Instant::now();
         let mut t = self.lock();
         let id = t.by_request.get(request)?.clone();
         let j = t.jobs.get_mut(&id)?;
         if self.expired(j, now) {
             t.remove(&id);
+            return None;
+        }
+        if request.checks() && j.reader.as_deref() != reader {
             return None;
         }
         match &j.result {
@@ -182,8 +191,8 @@ impl Jobs {
         }
     }
 
-    /// A poll of `id`.
-    pub(crate) fn poll(&self, id: &str) -> Poll {
+    /// A poll of `id` by `reader`.
+    pub(crate) fn poll(&self, id: &str, reader: Option<&str>) -> Poll {
         let now = Instant::now();
         let mut t = self.lock();
         let Some(j) = t.jobs.get_mut(id) else { return Poll::Unknown };
@@ -194,7 +203,7 @@ impl Jobs {
         match &j.result {
             Some(r) => {
                 j.first_served.get_or_insert(now);
-                Poll::Done(r.clone())
+                Poll::Done(r.clone(), !j.request.checks() || j.reader.as_deref() == reader)
             }
             None => Poll::Running(j.request.clone(), now.duration_since(j.created).as_secs()),
         }
@@ -206,7 +215,7 @@ impl Jobs {
         match t.jobs.get(id) {
             None => Poll::Unknown,
             Some(j) => match &j.result {
-                Some(r) => Poll::Done(r.clone()),
+                Some(r) => Poll::Done(r.clone(), false),
                 None => Poll::Running(j.request.clone(), j.created.elapsed().as_secs()),
             },
         }

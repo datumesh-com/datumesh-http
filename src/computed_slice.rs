@@ -37,6 +37,7 @@ use datumesh_core::json::{self, Value};
 use datumesh_core::{Answer, Arg, Args, ErrorCode, LeftOut, Receipt, Scalar, Slice, SlicePage};
 use datumesh_formula::eval::{cmp_scalar, extent_cells, PatternArg, SliceKey};
 
+use crate::apikeys::Principal;
 use crate::call::Target;
 use crate::envelope::{self, Bytes, Cache, Reply};
 use crate::mesh::{Inner, ReceiptInfo};
@@ -247,8 +248,8 @@ enum One {
 }
 
 impl Inner {
-    /// One id of the slice, answered as `/cell` answers it.
-    fn slice_member(&self, target: &Target, now: &str) -> One {
+    /// One id of the slice, answered as `/cell` answers it, with its checks when `target` asks for them (16.10).
+    fn slice_member(&self, target: &Target, now: &str, principal: Option<&Principal>) -> One {
         let reply = self.answer_target(target, now, None, false, false);
         let Ok(v) = json::parse(&reply.body) else { return One::None("E_EVAL_UNAVAILABLE".into(), None, true) };
         let text = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
@@ -266,6 +267,11 @@ impl Inner {
                 Answer::ok(info.parsed.clone(), info.trust)
             };
             let answer = envelope::with_fn_hash(answer, Some(&info.parsed.cell().fn_hash));
+            let checks = target.checks.then(|| self.checks_beside(&reply, target, now, principal)).flatten();
+            let answer = match checks.map(|c| answer.clone().with_checks(c)).transpose() {
+                Ok(with) => with.unwrap_or(answer),
+                Err(_) => return One::None("E_EVAL_UNAVAILABLE".into(), None, true),
+            };
             return One::Member(Box::new(Member { info, answer }));
         }
         let passing = reply.status >= 500;
@@ -275,7 +281,15 @@ impl Inner {
 
     /// The ids from `from` on, until the page has `n` members, the budget has passed, or the list ends. An id with no
     /// value is counted by the page it lies in: one after the page's last member is the next page's, when there is one.
-    fn walk(&self, target: &Target, mut ids: Ids, open: &[String], n: usize, now: &str) -> Result<Walk, ErrorCode> {
+    fn walk(
+        &self,
+        target: &Target,
+        mut ids: Ids,
+        open: &[String],
+        n: usize,
+        now: &str,
+        principal: Option<&Principal>,
+    ) -> Result<Walk, ErrorCode> {
         let started = Instant::now();
         let mut w = Walk::default();
         // The ids with no value since the last member, and whether one of them may pass.
@@ -302,7 +316,7 @@ impl Inner {
                 late_tries += 1;
             }
             tried = key(&args);
-            match self.slice_member(&target.member(args), now) {
+            match self.slice_member(&target.member(args), now, principal) {
                 One::Member(m) => {
                     let full = w.members.len() >= n;
                     if full || (late && !w.members.is_empty()) {
@@ -337,6 +351,7 @@ impl Inner {
         q: &SliceQuery,
         a: &str,
         now: &str,
+        principal: Option<&Principal>,
     ) -> SliceReply {
         let n = match q.form {
             Form::Json => q.limit.unwrap_or(self.config.slice_page).clamp(1, crate::config::MAX_SLICE_PAGE),
@@ -374,7 +389,7 @@ impl Inner {
             }
             Err(why) => return no_list(target, &why).into(),
         };
-        let w = match self.walk(target, ids, &open, n, now) {
+        let w = match self.walk(target, ids, &open, n, now, principal) {
             Ok(w) => w,
             Err(code) => return envelope::error_reply(code).into(),
         };
@@ -389,7 +404,10 @@ impl Inner {
         };
         // Immutable only when nothing in it can change: an id with no value may have one later (as `/cell`'s
         // `not_covered`), one that failed may answer at the next try.
-        let cache = if w.passing {
+        let cache = if target.checks {
+            // What the checks say is this reader's.
+            Cache::Private
+        } else if w.passing {
             Cache::NoStore
         } else if target.asof().is_some_and(|x| x <= now) && left_out.is_none() {
             Cache::Immutable
@@ -398,7 +416,12 @@ impl Inner {
         };
         let link = |fmt: &str, k: &[Scalar]| {
             let (o, rest) = (self.config.origin(), target.rest_asof(a));
-            format!("{o}/slice/{rest}{fmt}&limit={n}&after={}", slice::cursor(k))
+            let url = format!("{o}/slice/{rest}{fmt}&limit={n}&after={}", slice::cursor(k));
+            if target.checks {
+                crate::call::with_checks(&url)
+            } else {
+                url
+            }
         };
         if q.form == Form::Json {
             let next = w.next.as_deref().map(|k| link("", k));

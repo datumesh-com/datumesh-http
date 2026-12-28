@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased: checks beside a figure (SPEC 16.10; provisional)
+
+Requires the unreleased datumesh-core, datumesh-store, datumesh-engine and datumesh-formula with `checked_by`.
+
+- **A class line may have `checked_by`**, and `/describe` of the class gives it in the descriptor. A mesh of 0.7.2 or earlier refuses such a class.
+- **`dm_checks=1`, the last parameter of the query at `/cell`**, asks what the checks on the figure's way say: `checks` in the envelope, beside a
+  value only. In a batch each request asks for itself. A job echoes `checks: true` and gives them; a request matches a job only when both
+  or neither ask. At `/slice` each member of a JSON page has its own, `next` asks for them too, and a page the time budget cuts short has a `next`;
+  a CSV or Arrow answer has no place for them and refuses the parameter (`E_PARSE_URI`). `/explain` refuses it (`E_CANON_ARG_NAME`).
+- **`"checks": true` in `POST /whatif` and `POST /x/calc`**: with the overrides in place, for `cells` those of each; and for a calculation those of
+  what it reads. Another value is `E_SCHEMA`.
+- **An answer with `checks` is for the reader who asked**: `private, no-store`, in no cache of the mesh. A check that the policy refuses this
+  reader counts as `not_checked` and is not named. A finished job gives another reader the figure without them.
+- **Another mesh's cells** are asked for there, once each, when its class has a check for them. When it does not say, its function counts as
+  one `not_checked`. In a what-if it is never asked: it knows nothing of the overrides.
+- **`DATUMESH_CHECKS_MAX`** (default 100,000): the most cells of a figure's way looked at; past it `checks` says `unfinished`.
+- **For a library**: the module `checks`, `Mesh::checks`, `MeshBuilder::other_meshes`, `Client::cell_with_checks`, `Client::class`,
+  `call::split_checks`, `call::with_checks`, `call::canonical_asof`.
+
+Nothing changes for a request that does not ask.
+
 ## Unreleased: the rows whose value is this (SPEC 15.13; provisional)
 
 Requires the unreleased datumesh-core, datumesh-store, datumesh-engine and datumesh-formula with `where`. **Dump the database, then run

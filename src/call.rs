@@ -26,6 +26,9 @@
 //!   encoding `E_KEY_ENCODING` (both `bad_request`). Not accepted: expressions, ranges or units
 //!   (`E_PARSE_URI`).
 //!
+//! At `/cell` and `/slice` either form may end in `dm_checks=1`, the last parameter of its query ([`split_checks`], 16.10):
+//! it is taken off before the rest is read.
+//!
 //! An unbound name (or alias) is `not_covered` with `E_NAME_UNBOUND`
 //! ([`Rejection::Error`]`(ErrorCode::NameUnbound)`, which the mesh answers so); a pin no
 //! descriptor of the mesh has is a plain `not_covered` ([`Rejection::NotCovered`]); a slice
@@ -187,6 +190,8 @@ pub struct Target {
     /// What the request resolved (spec-0.5.0, 5.5, 16.7): an alias, a method, a default or a
     /// label; none for a plain or pinned call of a full name and for a cell URI.
     pub resolved: Option<Resolved>,
+    /// Whether the request asks for the checks beside the figure (16.10).
+    pub(crate) checks: bool,
 }
 
 impl Target {
@@ -203,6 +208,7 @@ impl Target {
             bound: self.bound.clone(),
             pin: self.pin.clone(),
             resolved: None,
+            checks: self.checks,
         }
     }
 
@@ -335,6 +341,54 @@ pub(crate) fn take_label_withdrawn() -> Option<String> {
 pub fn is_call(rest: &str) -> bool {
     let path = rest.split('?').next().unwrap_or("");
     path.contains('(') || path.contains('%') || path.starts_with('@')
+}
+
+/// The parameter with which a request at `/cell` and `/slice` asks for the checks beside the figure (SPEC 16.10).
+const CHECKS: &str = "dm_checks=1";
+
+/// `rest` without `dm_checks=1` as the last parameter of its query, and whether it was there (SPEC 16.10): it belongs to the
+/// request, not to the cell URI. With another value or at another place it stays, and is refused as any `dm_` name is.
+/// Provisional.
+pub fn split_checks(rest: &str) -> (&str, bool) {
+    let taken = rest.strip_suffix(CHECKS).and_then(|r| match r.strip_suffix('?') {
+        Some(path) => Some(path),
+        None => r.strip_suffix('&').filter(|r| r.contains('?')),
+    });
+    match taken {
+        Some(asked) => (asked, true),
+        None => (rest, false),
+    }
+}
+
+/// `rest` (or a URL) with `dm_checks=1` as the last parameter of its query (SPEC 16.10). Provisional.
+pub fn with_checks(rest: &str) -> String {
+    let sep = if rest.contains('?') { '&' } else { '?' };
+    format!("{rest}{sep}{CHECKS}")
+}
+
+/// The canonical instant of an `asof` as a request may write it (a date is the end of that day); any other text as it is.
+/// Provisional.
+pub fn canonical_asof(text: &str) -> String {
+    crate::instant::canonical_or_same(text, true)
+}
+
+/// [`resolve`] of a request that may ask for the checks: the target says whether it does.
+pub(crate) fn resolve_asking(
+    rest: &str,
+    now: &str,
+    aliases: &BTreeMap<String, String>,
+    bindings: &dyn Bindings,
+    slice: bool,
+) -> Result<Arc<Target>, Rejection> {
+    let (rest, checks) = split_checks(rest);
+    let target = resolve(rest, now, aliases, bindings, slice)?;
+    if !checks {
+        return Ok(target);
+    }
+    // The target may be the cache's, which knows nothing of who asked.
+    let mut target = (*target).clone();
+    target.checks = true;
+    Ok(Arc::new(target))
 }
 
 /// Resolves a request: a call or a cell URI's rest (see the module documentation). `now` is
@@ -473,6 +527,7 @@ pub fn resolve_uri(rest: &str, now: &str, bindings: &dyn Bindings, slice: bool) 
         bound,
         pin,
         resolved: None,
+        checks: false,
     });
     bindings.remember(rest, &t);
     Ok(t)

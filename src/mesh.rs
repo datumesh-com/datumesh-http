@@ -17,6 +17,7 @@ use datumesh_store::Store;
 
 use crate::apikeys::Principal;
 use crate::call::{self, Bindings, Bound, Rejection, Target};
+use crate::checks::OtherMeshes;
 use crate::config::{Config, ConfigError, Rule};
 use crate::envelope::{self, Cache, Reply};
 use crate::foreign::{host_of, CrossMesh, Foreign, ForeignError, KeyCache};
@@ -64,6 +65,7 @@ pub struct MeshBuilder {
     memo_capacity: Option<usize>,
     cache_megabytes: Option<usize>,
     keep_at_limit: bool,
+    others: Option<Arc<dyn OtherMeshes>>,
 }
 
 impl std::fmt::Debug for MeshBuilder {
@@ -140,6 +142,13 @@ impl MeshBuilder {
     /// and a question that will not end would write to its store at each try. Provisional.
     pub fn keep_at_limit(mut self, keep: bool) -> Self {
         self.keep_at_limit = keep;
+        self
+    }
+
+    /// Who is asked for the checks of other meshes' cells (SPEC 16.10), in place of the mesh's own cross-mesh resolver: for
+    /// a caller that fetches other meshes' cells itself. Provisional.
+    pub fn other_meshes(mut self, others: Arc<dyn OtherMeshes>) -> Self {
+        self.others = Some(others);
         self
     }
 
@@ -233,6 +242,7 @@ impl MeshBuilder {
             clock: self.clock,
             keys,
             foreign,
+            others: self.others,
             descriptors: Mutex::new(Weighed::new(shares.descriptors)),
             last_good: Mutex::new(Weighed::new(shares.last_good)),
             infos: (0..SHARDS).map(|_| Mutex::new(Weighed::new(shares.infos / SHARDS))).collect(),
@@ -501,6 +511,8 @@ pub(crate) struct Inner {
     pub(crate) listing_lookups: std::sync::atomic::AtomicU64,
     pub(crate) keys: Arc<KeyCache>,
     pub(crate) foreign: Arc<Foreign>,
+    /// Who is asked for other meshes' checks, when it is not `foreign`.
+    others: Option<Arc<dyn OtherMeshes>>,
     descriptors: Mutex<Weighed<String, Arc<FunctionDescriptor>>>,
     last_good: Mutex<Weighed<String, LastGood>>,
     infos: Vec<Mutex<Weighed<u64, Arc<ReceiptInfo>>>>,
@@ -1087,6 +1099,20 @@ pub(crate) fn engine_code(e: &EngineError) -> (bool, ErrorCode) {
 }
 
 impl Inner {
+    /// Who is asked for other meshes' checks (16.10): nobody when the mesh reads no other mesh.
+    pub(crate) fn other_meshes(&self) -> Option<&dyn OtherMeshes> {
+        match &self.others {
+            Some(others) => Some(&**others),
+            None => self.config.cross_mesh.then_some(&*self.foreign as &dyn OtherMeshes),
+        }
+    }
+
+    /// The reader an answer with checks is for, as far as the configured rules tell readers apart: none when there are no
+    /// rules, and every reader is given the same.
+    pub(crate) fn reader_of(&self, principal: Option<&Principal>) -> Option<String> {
+        principal.filter(|_| !self.config.policy.rules.is_empty()).map(|p| p.id.clone())
+    }
+
     pub(crate) fn now(&self) -> String {
         self.clock.now()
     }
@@ -1349,12 +1375,14 @@ impl Inner {
     ) -> Reply {
         // A listed name is refused as a read is (CONTRACT-http-listing L6, B1): in a batch too, and through an alias.
         let alias = |a: &str| bindings.alias(a);
+        let asked = rest;
+        let (rest, _) = call::split_checks(asked);
         match crate::listing::checked_in(self, bindings, &alias, rest) {
             Ok(Some(l)) => return crate::listing::refusal(&l),
             Ok(None) => {}
             Err(_) => return crate::listing::unavailable(),
         }
-        let target = match call::resolve(rest, now, &self.config.aliases, bindings, false) {
+        let target = match call::resolve_asking(asked, now, &self.config.aliases, bindings, false) {
             Ok(t) => t,
             // `N[label]` with no method is the object's describe (K8, the classes round). A raw `[`/`]` is not
             // a name, so the cell URI's name check refuses it as E_CANON_NAME before this form is seen; the
@@ -1377,9 +1405,15 @@ impl Inner {
         let (refused, private) = self.policy(&target, principal);
         let reply = match refused {
             Some(r) => r,
-            None => match self.reused(&target) {
+            None => match self.reused(&target, principal) {
                 Some(r) => return self.kept_for(r, principal),
-                None => self.answer_target(&target, now, principal, private, link),
+                None => {
+                    let reply = self.answer_target(&target, now, principal, private, link);
+                    match target.checks.then(|| self.checks_beside(&reply, &target, now, principal)).flatten() {
+                        Some(checks) => envelope::with_checks(reply, &checks),
+                        None => reply,
+                    }
+                }
             },
         };
         // What the request resolved is per request: the answers are built from cached bytes.
@@ -1391,9 +1425,9 @@ impl Inner {
 
     /// The reply of a request matching a job (CONTRACT-patch-0.6.1 4a): a running job's `pending` with its
     /// own id, poll URL and a fresh estimate; a done job's envelope, for a request that names an asof.
-    fn reused(&self, target: &Target) -> Option<Reply> {
+    fn reused(&self, target: &Target, principal: Option<&Principal>) -> Option<Reply> {
         let request = crate::http::request_of(target)?;
-        match self.jobs.reuse(&request, target.asof().is_some())? {
+        match self.jobs.reuse(&request, target.asof().is_some(), self.reader_of(principal).as_deref())? {
             crate::jobs::Reuse::Running(id, request, elapsed) => {
                 let poll = format!("{}/jobs/{id}", self.config.origin());
                 let est = self.jobs.estimate(elapsed);
@@ -1758,6 +1792,7 @@ impl Mesh {
             memo_capacity: None,
             cache_megabytes: None,
             keep_at_limit: false,
+            others: None,
         }
     }
 

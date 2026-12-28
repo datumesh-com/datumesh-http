@@ -4,6 +4,9 @@
 //! receipt, no trust and no signature, and is never stored or served at `/cell`. The body is the
 //! JSON of 5.9: `cell`, optional `asof`, `overrides` (value overrides `{cell, value}` and slice
 //! overrides `{slice, add, remove}`), and optional `solve` (`vary`, `target`, `equals`, `lo`, `hi`).
+//! `"checks": true` asks for what the checks on each figure's way say, with the overrides in place (16.10, provisional):
+//! `checks`, beside the scenario in its envelope; another value is `E_SCHEMA`. Another mesh knows nothing of the overrides, so
+//! a function of its own that has a check counts as one `not_checked`.
 //! Any other member is `E_SCHEMA`; so is a missing `cell` or `overrides`, and empty overrides
 //! without `solve`.
 //!
@@ -15,8 +18,8 @@
 //! the one slice it names. Said beside the envelope, whose members 5.9 fixes (provisional): with `cells` as the item's
 //! `lists_missed`, `[{"list", "not_added", "not_removed"}]`; with `cell` as the number of those lists, in a header.
 use datumesh_core::json::{self, Value};
-use datumesh_core::{Answer, Cell, CellRef, CycleFix, ErrorCode, Fault, Scalar, Scenario, Type};
-use datumesh_engine::{EngineError, ListMissed, Overrides, ScenarioAnswer, ScenarioOverride, Solve};
+use datumesh_core::{Answer, Cell, CellRef, Checks, CycleFix, ErrorCode, Fault, Scalar, Scenario, Type};
+use datumesh_engine::{EngineError, Figure, ListMissed, Overrides, ScenarioAnswer, ScenarioOverride, Solve};
 
 use crate::apikeys::Principal;
 use crate::call::{self, Target};
@@ -173,10 +176,15 @@ impl Inner {
         };
         let Value::Object(members) = &v else { return bad(ErrorCode::Schema) };
         for (k, _) in members {
-            if !matches!(k.as_str(), "cell" | "cells" | "asof" | "overrides" | "solve") {
+            if !matches!(k.as_str(), "cell" | "cells" | "asof" | "overrides" | "solve" | "checks") {
                 return bad(ErrorCode::Schema);
             }
         }
+        let checks = match v.get("checks") {
+            None => false,
+            Some(Value::Bool(true)) => true,
+            Some(_) => return bad(ErrorCode::Schema),
+        };
         let many = match v.get("cells") {
             None => None,
             // One or the other; a solve is of one cell.
@@ -217,7 +225,7 @@ impl Inner {
         let at = asof.clone().unwrap_or_else(|| now.clone());
         if let Some(texts) = many {
             return match self.overrides_of(overrides, &at, principal) {
-                Ok(ov) => self.whatif_many(&texts, &at, &ov, principal),
+                Ok(ov) => self.whatif_many(&texts, &at, &ov, checks, principal),
                 Err(r) => r,
             };
         }
@@ -256,7 +264,8 @@ impl Inner {
         match self.engine.whatif(&target.reference, asof.as_deref(), &ov, solve.as_ref()) {
             Ok(a) => {
                 *lists_missed = a.lists_missed.len();
-                self.scenario_reply(a)
+                let checks = checks.then(|| self.scenario_checks(&a, principal));
+                self.scenario_reply(a, checks)
             }
             Err(e) => self.whatif_error(e, principal),
         }
@@ -319,8 +328,15 @@ impl Inner {
     }
 
     /// The scenario of each of `texts` under `ov` as of `at`: a list of `{"envelope", "request", "status"}` in order, each with
-    /// `lists_missed` when there is any.
-    fn whatif_many(&self, texts: &[&str], at: &str, ov: &Overrides, principal: Option<&Principal>) -> Reply {
+    /// `lists_missed` when there is any, and its checks when `checks`.
+    fn whatif_many(
+        &self,
+        texts: &[&str],
+        at: &str,
+        ov: &Overrides,
+        checks: bool,
+        principal: Option<&Principal>,
+    ) -> Reply {
         let mut replies: Vec<Option<Reply>> = Vec::with_capacity(texts.len());
         let mut lists_missed: Vec<Vec<ListMissed>> = vec![Vec::new(); texts.len()];
         let (mut asked, mut places) = (Vec::new(), Vec::new());
@@ -344,7 +360,8 @@ impl Inner {
             replies[i] = Some(match answer {
                 Ok(mut a) => {
                     lists_missed[i] = std::mem::take(&mut a.lists_missed);
-                    self.scenario_reply(a)
+                    let checks = checks.then(|| self.scenario_checks(&a, principal));
+                    self.scenario_reply(a, checks)
                 }
                 Err(e) => self.whatif_error(e, principal),
             });
@@ -369,15 +386,25 @@ impl Inner {
         Reply::json(200, out, Cache::NoStore)
     }
 
-    /// The scenario answer (5.9): the envelope the core's builder makes, checked by its rules.
-    fn scenario_reply(&self, a: ScenarioAnswer) -> Reply {
+    /// What the checks on the way of a scenario's figure say, with its overrides in place (16.10).
+    fn scenario_checks(&self, a: &ScenarioAnswer, principal: Option<&Principal>) -> Checks {
+        self.checks_of(Figure::Scenario(a), &a.asof, false, principal)
+    }
+
+    /// The scenario answer (5.9), with its checks when they were asked: the envelope the core's builder makes, checked by
+    /// its rules.
+    fn scenario_reply(&self, a: ScenarioAnswer, checks: Option<Checks>) -> Reply {
         let overrides = Value::Array(a.overrides.iter().map(override_value).collect());
         let built = Scenario::new(a.cell, a.value, &a.asof, &overrides).and_then(|s| match a.solved {
             Some((vary, value)) => s.with_solved(vary, value),
             None => Ok(s),
         });
+        let built = built.map(Answer::scenario).and_then(|a| match checks {
+            Some(c) => a.with_checks(c),
+            None => Ok(a),
+        });
         match built {
-            Ok(s) => envelope::answer_reply(&Answer::scenario(s), Cache::NoStore),
+            Ok(a) => envelope::answer_reply(&a, Cache::NoStore),
             Err(_) => envelope::error_reply(ErrorCode::EvalUnavailable),
         }
     }

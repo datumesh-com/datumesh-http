@@ -990,12 +990,13 @@ fn near(a: &str, b: &str) -> bool {
 
 /// The members that say what a definition or a line is: on a line that does not read it, one of them is refused, since what is
 /// defined would be another thing than was written.
-const DEFINING: [&str; 26] = [
+const DEFINING: [&str; 27] = [
     "applies_from",
     "args",
     "bound",
     "catalog",
     "cell",
+    "checked_by",
     "class",
     "close",
     "code",

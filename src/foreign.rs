@@ -57,14 +57,15 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use datumesh_core::{
-    format_uri, keys_from_response, Args, Cell, CellRef, Error as CoreError, ErrorCode, Fault, FunctionDescriptor,
-    KeyDoc, MeshDoc, Receipt, Request, Resolver, Scalar, Slice, Stopped,
+    format_uri, keys_from_response, Args, Cell, CellRef, Checks, Error as CoreError, ErrorCode, Fault,
+    FunctionDescriptor, KeyDoc, MeshDoc, Receipt, Request, Resolver, Scalar, Slice, Stopped,
 };
 use datumesh_engine::{
     Budget, Clock, Engine, EvalError, FnBinding, Input, Inputs, KeySet, Member, Runtime, SlicePattern, Stopping,
 };
 use datumesh_store::{ChangeMarker, MemberSet, Store};
 
+use crate::checks::{class_of, ClassesThere, OtherMeshes, Unsaid};
 use crate::client::{Client, ClientConfig};
 use crate::config::Config;
 
@@ -250,6 +251,8 @@ pub struct Foreign {
     dirty: std::sync::atomic::AtomicBool,
     any: std::sync::atomic::AtomicBool,
     deps: Mutex<HashMap<String, Deps>>,
+    /// The other meshes' classes whose checks were asked for (16.10), each kept as long as a binding is.
+    classes: ClassesThere,
     /// The mesh's engine, once built (G6: a slice's members are rebuilt for `foreign_deps`); weak, as
     /// the engine holds this runtime.
     engine: std::sync::OnceLock<std::sync::Weak<datumesh_engine::Engine>>,
@@ -308,6 +311,7 @@ impl Foreign {
             dirty: Default::default(),
             any: Default::default(),
             deps: Mutex::new(HashMap::new()),
+            classes: ClassesThere::new(config.ttl.binding),
             hosted: Mutex::new(Default::default()),
             fetches: Default::default(),
             failures: Default::default(),
@@ -989,6 +993,39 @@ impl Foreign {
     }
 }
 
+/// The checks of other meshes' cells (16.10), for the names that are resolved across meshes.
+impl OtherMeshes for Foreign {
+    fn says(&self, fn_name: &str, asof: Option<&str>) -> bool {
+        let host = host_of(fn_name);
+        // What is known here is the store's: this mesh's own names, those hosted here, and all when it asks no other mesh.
+        if !self.enabled || self.owned.iter().any(|h| h == host) || self.is_hosted(host) {
+            return false;
+        }
+        if self.is_foreign(fn_name) {
+            return self.classes.has_check(&self.client, host, fn_name, asof) != Some(false);
+        }
+        // A mesh that may not be asked: not known, unless the name can be no method or its class stands here.
+        // As of the instant asked about: a class held here only since then says nothing of it.
+        let at = asof.unwrap_or(END);
+        class_of(fn_name).is_some_and(|(class, _)| !matches!(self.store.resolve_class_binding(class, at), Ok(Some(_))))
+    }
+
+    fn checks(&self, cell: &Cell, asof: Option<&str>) -> Result<Checks, Unsaid> {
+        if !self.is_foreign(&cell.function_name()) {
+            return Err(Unsaid::Mesh);
+        }
+        match self.counted(self.client.cell_with_checks(host_of(&cell.ns), cell, asof)) {
+            Ok(answer) => answer.checks_said(),
+            // No answer came back at all: not from this mesh, for any cell.
+            Err(e) if e.foreign_detail().is_some() => Err(Unsaid::Mesh),
+            Err(e) => {
+                tracing::info!(target: "datumesh_http", cell_id = %cell.id(), code = e.code.as_str(), detail = %e.detail, "the checks of another mesh's cell");
+                Err(Unsaid::Cell)
+            }
+        }
+    }
+}
+
 /// A runtime with cross-mesh reads in front of it (see the module documentation).
 pub struct CrossMesh {
     inner: Arc<dyn Runtime>,
@@ -1039,6 +1076,10 @@ impl Runtime for CrossMesh {
 
     fn stopping(&self, descriptor: &FunctionDescriptor) -> Stopping {
         self.inner.stopping(descriptor)
+    }
+
+    fn catches(&self, descriptor: &FunctionDescriptor) -> bool {
+        self.inner.catches(descriptor)
     }
 }
 

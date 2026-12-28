@@ -25,9 +25,9 @@ use std::time::{Duration, Instant};
 
 use datumesh_core::json::{self, Value};
 use datumesh_core::{
-    check_answer, check_batch, check_slice_answer, format_reference, keys_from_response, lexical, parse_reference,
-    resolve_mesh, Answer, Batch, ErrorCode, ForeignDetail, FunctionDescriptor, KeyDoc, Keys, Manifest, MeshDoc,
-    Receipt, Reference, Request, Retrieval, Slice, SliceRequest,
+    check_answer, check_batch, check_describe_with, check_slice_answer, format_reference, keys_from_response, lexical,
+    parse_reference, resolve_mesh, Answer, Batch, Cell, ClassDescriptor, ErrorCode, ForeignDetail, FunctionDescriptor,
+    KeyDoc, Keys, Manifest, MeshDoc, Receipt, Reference, Request, Retrieval, Slice, SliceRequest,
 };
 
 use crate::foreign::KeyCache;
@@ -465,6 +465,47 @@ impl Client {
         Ok(Some(RemoteBinding { fn_hash: h.to_string(), since: since.to_string() }))
     }
 
+    /// The class `name` that `host` binds as of `asof` (now when `None`), flattened: its class hash from the bindings
+    /// resource (9.7), its descriptor from the describe endpoint (16.8), checked against that hash. `Ok(None)` when the
+    /// host binds no class to the name. A class it bound before and no longer does is not described, so it is an error.
+    /// Provisional.
+    pub fn class(&self, host: &str, name: &str, asof: Option<&str>) -> Result<Option<ClassDescriptor>, ClientError> {
+        let mesh = self.resolve(host)?;
+        let mut url = format!("{}?name={}", mesh.bindings, pct(name));
+        if let Some(a) = asof {
+            url.push_str(&format!("&asof={}", pct(a)));
+        }
+        let (status, body) = self.fetch(&url, None, MAX_DOC)?;
+        // It has no such name, which is its answer.
+        if status == 404 {
+            return Ok(None);
+        }
+        if status != 200 {
+            return Err(ClientError::unavailable(format!("{url}: status {status}")));
+        }
+        let v = json::parse(&body).map_err(|e| ClientError::unavailable(format!("{url}: {e}")))?;
+        let Some(bindings) = v.get("bindings").filter(|b| b.as_object().is_some()) else {
+            return Err(ClientError::unavailable(format!("{url}: no bindings object")));
+        };
+        let Some(class_hash) = bindings.get(name).and_then(|b| b.get("class_hash")).and_then(Value::as_str) else {
+            return Ok(None);
+        };
+        let id = pct(name);
+        let url = self.endpoint(host, "describe", &[("id", id.as_str())])?;
+        let (status, body) = self.fetch(&url, None, MAX_BODY)?;
+        if status != 200 {
+            return Err(ClientError::unavailable(format!("{url}: status {status}")));
+        }
+        let bad = |e: datumesh_core::Error| ClientError::new(e.code(), format!("{url}: {e}"));
+        check_describe_with(&body, &BTreeMap::new(), &[]).map_err(bad)?;
+        let v = json::parse(&body).map_err(bad)?;
+        let class = ClassDescriptor::from_value(v.get("descriptor").unwrap_or(&Value::Null)).map_err(bad)?;
+        if class.hash() != class_hash {
+            return Err(ClientError::unavailable(format!("{url}: not the class {host} bound as of then")));
+        }
+        Ok(Some(class))
+    }
+
     /// The descriptor `fn_hash` names, from `host` (its hash checked). A Python function's descriptor is returned also
     /// by a build without datumesh-core's `python` feature, its hash checked on the JCS form (0.7.1).
     pub fn descriptor(&self, host: &str, fn_hash: &str) -> Result<Vec<u8>, ClientError> {
@@ -625,6 +666,20 @@ impl Client {
         }
         let uri = format_reference(reference);
         self.cell(host, &uri["cell://".len()..], &request)
+    }
+
+    /// The envelope of `cell` as of `asof` (now when `None`) from `host`, asked with its checks (`dm_checks=1`, SPEC
+    /// 16.10): pinned to the cell's function, so that the answer is of this cell whatever its name means there now. An
+    /// earlier revision of the protocol answers `bad_request`; see [`Fetched::checks_said`]. Provisional.
+    pub fn cell_with_checks(&self, host: &str, cell: &Cell, asof: Option<&str>) -> Result<Fetched, ClientError> {
+        let mut reference = Reference::new(cell.ns.clone(), cell.fn_name.clone(), cell.args.clone());
+        reference.fn_hash = Some(cell.fn_hash.clone());
+        reference.asof = asof.map(str::to_string);
+        let request = Request::new(&cell.id(), asof)
+            .and_then(|r| r.with_pin(&cell.fn_hash))
+            .map_err(|e| ClientError::new(ErrorCode::Envelope, format!("{e:?}")))?;
+        let uri = format_reference(&reference);
+        self.cell(host, &crate::call::with_checks(&uri["cell://".len()..]), &request.with_checks())
     }
 
     /// The slice a slice URI's rest denotes on `host`: the descriptor of its pin, or of the
