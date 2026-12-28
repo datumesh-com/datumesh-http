@@ -199,7 +199,15 @@ impl Question<'_> {
         if self.scenario || self.silent.borrow().contains(host) || Instant::now() >= self.until {
             return None;
         }
-        match self.others.checks(cell, self.instant(at)) {
+        let key = (cell.id(), self.instant(at).unwrap_or_default().to_string());
+        if let Some(said) = crate::foreign::said_before(&key) {
+            return said;
+        }
+        // This answer is not given: the question is asked again as a whole, and that mesh then.
+        if crate::foreign::asks_again() {
+            return None;
+        }
+        let said = match self.others.checks(cell, self.instant(at)) {
             // It names a check that this reader would be refused here: its answer is not passed on.
             Ok(said) if said.first_not_agreed.iter().any(|c| (self.refused)(name_of(c))) => None,
             Ok(said) => Some(as_of(said, at, self.asof)),
@@ -209,7 +217,9 @@ impl Question<'_> {
                 }
                 None
             }
-        }
+        };
+        crate::foreign::keep_said(key, &said);
+        said
     }
 }
 

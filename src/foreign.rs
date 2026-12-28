@@ -39,7 +39,7 @@
 //!
 //! A question that names no asof is answered as of its arrival (guard patch, G10). One instant for all its reads, and one the
 //! clock read before the store's barrier, so that no version recorded at or before it is missed. But what the question itself
-//! fetches is recorded after it. So [`Foreign::whole`] asks the whole question again as of the clock's now, when a version it had
+//! fetches is recorded after it. So `Foreign::whole` asks the whole question again as of the clock's now, when a version it had
 //! to look at came in since; the rest of the rule stands, for the new instant is read before the barrier too.
 //!
 //! Answers for asofs at or before the last confirmation never change; answers about "now"
@@ -221,6 +221,25 @@ struct Asked {
     /// Whether one was met for the first time this time, and whether one was not held at all before.
     again: bool,
     new: bool,
+    /// What other meshes said of the checks of a cell as of an instant (empty: their now), asked once for the question.
+    said: Said,
+}
+
+/// See [`Asked::said`].
+type Said = HashMap<(String, String), Option<Checks>>;
+
+/// What another mesh said before in the question on this thread of the checks at `key`, a cell and an instant.
+pub(crate) fn said_before(key: &(String, String)) -> Option<Option<Checks>> {
+    ASKED.with(|a| a.borrow().as_ref().and_then(|asked| asked.said.get(key).cloned()))
+}
+
+/// Keeps what another mesh said, for when the question on this thread is asked again.
+pub(crate) fn keep_said(key: (String, String), said: &Option<Checks>) {
+    ASKED.with(|a| {
+        if let Some(asked) = a.borrow_mut().as_mut() {
+            asked.said.insert(key, said.clone());
+        }
+    });
 }
 
 /// The foreign stored cells an answer rests on, as [`Foreign::foreign_deps`] found them, and what says that they are
@@ -260,6 +279,10 @@ fn note_came(id: &str, came: &str, new: bool) {
             if asked.brought.insert(id.to_string()) {
                 asked.again = true;
                 asked.new |= new;
+                if !new {
+                    // Something changed there: what was said of checks may be of the figures before.
+                    asked.said.clear();
+                }
             }
         }
     });
@@ -462,9 +485,9 @@ impl Foreign {
             return Some(ask(arrival, false));
         }
         let mut at = arrival.to_string();
-        let mut brought = HashSet::new();
+        let (mut brought, mut said) = (HashSet::new(), Said::new());
         for round in 0..ROUNDS {
-            let asked = Asked { at: at.clone(), brought, again: false, new: false };
+            let asked = Asked { at: at.clone(), brought, again: false, new: false, said };
             ASKED.with(|a| *a.borrow_mut() = Some(asked));
             let answer = ask(&at, round > 0);
             let Some(asked) = ASKED.with(|a| a.borrow_mut().take()).filter(|asked| asked.again) else {
@@ -475,7 +498,7 @@ impl Foreign {
                 return Some(answer);
             }
             at = now;
-            brought = asked.brought;
+            (brought, said) = (asked.brought, asked.said);
         }
         None
     }
