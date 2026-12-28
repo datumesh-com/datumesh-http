@@ -68,6 +68,16 @@ fn scale_sig() -> String {
     format!(r#"{{"args":{{"scale":{{"type":"number","unit":"1","valid":false}}}},"order":["scale"],"returns":{RET}}}"#)
 }
 
+/// The signature of a case's function: one that counts returns its number in `count`.
+fn case_sig(formula: &str) -> String {
+    let sig = scale_sig();
+    if formula.contains("count(") {
+        sig.replace(RET, r#"{"type":"number","unit":"count"}"#)
+    } else {
+        sig
+    }
+}
+
 fn src_cell(id: &str, v: &str) -> String {
     calculus::cell_line(&at("src"), json!({"id": {"type": "string", "value": id}}), v)
 }
@@ -224,7 +234,7 @@ fn finish(wrong: Vec<String>) {
 async fn asked_world(label: &str) -> Served {
     let mut lines = world_lines();
     for (i, (f, _)) in cases().iter().enumerate() {
-        lines.push(formula_line(&at(&format!("q{i}")), &format!("({f}) * scale"), &scale_sig(), None));
+        lines.push(formula_line(&at(&format!("q{i}")), &format!("({f}) * scale"), &case_sig(f), None));
     }
     serve_lite(label, &lines, None, w::at_ease).await
 }
@@ -285,7 +295,7 @@ fn the_test_run_of_a_function_gives_the_same() {
     let mut lines = world_lines();
     for (i, (f, want)) in cases().into_iter().enumerate() {
         let q = at(&format!("q{i}"));
-        lines.push(formula_line(&q, &format!("({f}) * scale"), &scale_sig(), None));
+        lines.push(formula_line(&q, &format!("({f}) * scale"), &case_sig(&f), None));
         lines.push(test_line(&q, &format!("{q}(scale: 1)"), None, None, expected(want)));
     }
     // Without the public rule: the results are kept, and no file is refused for them.
@@ -416,7 +426,7 @@ async fn a_cycle_below_a_member_is_the_failure_and_not_the_fallback() {
     let cell = m.get_any(&format!("/cell/{q}?scale=1")).await;
     let by_text = calc(&m, &json!({"formula": format!("({guarded}) * 1")})).await;
     for (way, r) in [("a cell", cell), ("a calculation", by_text)] {
-        assert_eq!(said(r.status, &r.json), "500 error E_EVAL_UNAVAILABLE", "{way}: {}", w::text(&r));
+        assert_eq!(said(r.status, &r.json), "503 error E_EVAL_UNAVAILABLE", "{way}: {}", w::text(&r));
         assert!(r.json["cycle"]["path"].is_array(), "{way}: {}", w::text(&r));
     }
 }

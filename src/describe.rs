@@ -301,18 +301,24 @@ impl Inner {
 
     /// The describe reply for `id` (see the module documentation).
     pub(crate) fn describe(&self, id: &str) -> Reply {
+        // Only a label's lookup is evaluated, and may fetch.
+        let current = label_form(id).is_some_and(|(_, _, asof)| asof.is_none());
+        self.whole(&self.now(), current, |now, _| self.describe_as_of(id, now))
+    }
+
+    /// [`Inner::describe`] as of `now`.
+    fn describe_as_of(&self, id: &str, now: &str) -> Reply {
         // A listed name is described from its listing (CONTRACT-http-listing L6), before any binding.
         if let Some(l) = crate::listing::listed(self, id) {
             return crate::listing::describe_reply(&*self.store, &l);
         }
-        let now = self.now();
         // The catalogue's root (CONTRACT-classes-round C7): one call, from the catalogue's last build.
         if id == format!("{}/catalog", self.config.host) {
             return crate::catalog_view::describe_root(self);
         }
         // A class name.
         if lexical::check_function_name(id, "$").is_ok() {
-            return match Bindings::class(self, id, &now) {
+            return match Bindings::class(self, id, now) {
                 Ok(Some(c)) => {
                     self.hear_of_class(id);
                     self.class_answer(id, &c)
@@ -322,11 +328,11 @@ impl Inner {
                     // under the class's name.
                     let method = id
                         .rsplit_once('/')
-                        .is_some_and(|(ns, _)| matches!(Bindings::class(self, ns, &now), Ok(Some(_))));
+                        .is_some_and(|(ns, _)| matches!(Bindings::class(self, ns, now), Ok(Some(_))));
                     if method {
                         return not_found();
                     }
-                    match Bindings::binding(self, id, &now) {
+                    match Bindings::binding(self, id, now) {
                         Ok(Some(f)) => self.function_answer(id, &f.fn_hash, &f.descriptor),
                         Ok(None) => not_found(),
                         Err(code) => envelope::error_reply(code),
@@ -337,12 +343,12 @@ impl Inner {
         }
         // An object by a label (K8, the classes round): `N[label]` answers the object's describe, with `resolved`.
         if label_form(id).is_some() {
-            return self.describe_label(self, id, &now).unwrap_or_else(not_found);
+            return self.describe_label(self, id, now).unwrap_or_else(not_found);
         }
         // An object's key encoding.
         if id.contains('(') {
             return match parse_object_key(id) {
-                Ok(key) => self.object_by_key(key, &now),
+                Ok(key) => self.object_by_key(key, now),
                 Err(e) => envelope::bad_request_reply(e.code()),
             };
         }

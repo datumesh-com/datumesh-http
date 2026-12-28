@@ -85,6 +85,8 @@ pub(crate) struct Run<'a> {
     overlay: Overlay,
     principal: Option<&'a Principal>,
     asof: String,
+    /// The calculation names no asof: other meshes' cells are looked at again when their time has passed.
+    current: bool,
     deadline: Instant,
     used: u64,
     depth: usize,
@@ -145,6 +147,7 @@ impl<'a> Run<'a> {
         inner: &'a Inner,
         store: &'a (dyn Store + Send + Sync),
         asof: &str,
+        current: bool,
         principal: Option<&'a Principal>,
     ) -> Run<'a> {
         Run {
@@ -153,6 +156,7 @@ impl<'a> Run<'a> {
             overlay: Overlay::default(),
             principal,
             asof: asof.to_string(),
+            current,
             deadline: Instant::now() + inner.config.budget,
             used: 0,
             depth: 0,
@@ -273,6 +277,9 @@ impl<'a> Run<'a> {
                 if callee == name {
                     continue;
                 }
+                if self.current {
+                    self.inner.foreign.renew_name(callee);
+                }
                 if let Some((h, _)) =
                     testrun::binding_of(self.store, &self.overlay, callee, &self.asof).map_err(CalcError::Store)?
                 {
@@ -295,6 +302,14 @@ impl<'a> Run<'a> {
         let b = Arc::new(Built { function: Arc::new(function), compiled });
         self.built.insert(hash.to_string(), b.clone());
         Ok(b)
+    }
+
+    /// Refuses a list of another mesh's recorded function, as the engine does: those held here are not all of them.
+    fn own_list(&self, name: &str) -> Result<(), Stop<CalcError>> {
+        if self.inner.foreign.is_foreign(name) {
+            return Err(Stop::World(CalcError::Foreign(crate::foreign::list_refused(name))));
+        }
+        Ok(())
     }
 
     /// The members of a stored function's slice as of the asof, each with its receipt.
@@ -429,9 +444,10 @@ impl Run<'_> {
         let Some(c) = &b.compiled else {
             // A stored cell: its version as of the read's time, with the receipt that answers.
             let mut held = self.store.version_asof(&id, &t).map_err(|e| Stop::World(store_err(e)))?;
-            if held.is_none() && self.inner.foreign.is_foreign(&cell.name) {
-                // Not held here is not absent there: its mesh is asked, as for a cell.
-                self.ask_its_mesh(cell, hash)?;
+            let now = self.current && t == self.asof;
+            if (held.is_none() || now) && self.inner.foreign.is_foreign(&cell.name) {
+                // Not held here is not absent there, and what is held may be past its time: its mesh is asked, as for a cell.
+                self.ask_its_mesh(cell, hash, &t)?;
                 held = self.store.version_asof(&id, &t).map_err(|e| Stop::World(store_err(e)))?;
             }
             let Some(v) = held else {
@@ -482,9 +498,9 @@ impl Run<'_> {
         Ok(Some(Version { value: out.value, receipt_hash: receipt.unwrap_or_default(), tx: t.clone(), asof: t }))
     }
 
-    /// Brings the versions of another mesh's recorded cell here. A mesh that cannot be reached is a failure, not an absence that
-    /// `otherwise` fills; a stop there is one here (9.6, 15.12).
-    fn ask_its_mesh(&mut self, cell: &CellKey, hash: &str) -> Result<(), Stop<CalcError>> {
+    /// Brings the versions of another mesh's recorded cell here as of `t`, when they are not confirmed. A mesh that cannot be
+    /// reached is a failure, not an absence that `otherwise` fills; a stop there is one here (9.6, 15.12).
+    fn ask_its_mesh(&mut self, cell: &CellKey, hash: &str, t: &str) -> Result<(), Stop<CalcError>> {
         let (ns, fn_name) = cell.name.rsplit_once('/').unwrap_or(("", &cell.name));
         let there = Cell {
             ns: ns.to_string(),
@@ -492,7 +508,7 @@ impl Run<'_> {
             fn_hash: hash.to_string(),
             args: testrun::core_args(&cell.args),
         };
-        let asked = self.inner.foreign.ensure_cell(&there);
+        let asked = self.inner.foreign.prepare(&there, true, Some(t));
         for id in self.inner.foreign.take_invalidated() {
             self.inner.version_added(&id);
         }
@@ -542,6 +558,7 @@ impl Run<'_> {
         if let Some(e) = self.refusal(&slice.name, &slice.name) {
             return Err(Stop::World(e));
         }
+        self.own_list(&slice.name)?;
         let b = self.compile(&slice.name, &hash).map_err(Stop::World)?;
         let cells = Slice::from_value(&eval::slice_object(&b.function, slice));
         cells.map(Some).map_err(|e| Stop::World(store_err(e)))
@@ -617,6 +634,7 @@ impl World for Run<'_> {
             // A computed function's slice: every cell of its extent, each evaluated, each with a value.
             self.each(slice, &eval::extent_cells(&b.function, slice).map_err(Stop::Code)?)?
         } else {
+            self.own_list(&slice.name)?;
             // A slice read once per run is remembered (7a (iii)); its fuel is charged below, on every read.
             let key = format!("{slice:?}|{hash}");
             let found = match self.members.get(&key) {
@@ -709,6 +727,9 @@ impl World for Run<'_> {
             return Err(Stop::World(e));
         }
         let b = self.compile(&cell.name, &hash).map_err(Stop::World)?;
+        if b.compiled.is_none() && self.current && self.inner.foreign.is_foreign(&cell.name) {
+            self.ask_its_mesh(cell, &hash, &t)?;
+        }
         if b.compiled.is_some() {
             return Err(Stop::World(CalcError::Unsupported(format!(
                 "the versions of the computed function {} are not read by calc",
@@ -814,6 +835,12 @@ impl Inner {
     /// `POST /x/calc` (Build 2 Part 3 addition): the value of the body's formula as of its asof (else
     /// the mesh's now), evaluated in a scope with its lineage. Nothing is written.
     pub(crate) fn calc(&self, body: &[u8], principal: Option<&Principal>) -> Reply {
+        let current = json::parse(body).is_ok_and(|v| v.get("asof").is_none());
+        self.whole(&self.now(), current, |now, _| self.calc_as_of(body, now, principal))
+    }
+
+    /// [`Inner::calc`], as of `now` when the body names no asof.
+    fn calc_as_of(&self, body: &[u8], now: &str, principal: Option<&Principal>) -> Reply {
         let v = match json::parse(body) {
             Ok(v) => v,
             Err(e) => return bad(e.code()),
@@ -842,7 +869,7 @@ impl Inner {
             return too_large_reply();
         }
         let current = asof.is_none();
-        let at = asof.unwrap_or_else(|| self.now());
+        let at = asof.unwrap_or_else(|| now.to_string());
         // The store's barrier first (second review B2): the body's reads wait for the writers in flight.
         if self.store.barrier().is_err() {
             return envelope::error_reply(ErrorCode::InputUnavailable);
@@ -856,6 +883,9 @@ impl Inner {
         let mut found: Vec<(String, Value)> = Vec::new();
         if let Ok(names) = read_names(formula) {
             for fq in names.iter().filter(|n| !n.starts_with('@')) {
+                if current {
+                    self.foreign.renew_name(fq);
+                }
                 match Callees::callee(&callees, fq, &at) {
                     Ok(Some(c)) => found.push((fq.clone(), c.descriptor)),
                     Ok(None) => {}
@@ -925,9 +955,14 @@ impl Inner {
             Ok(f) => f,
             Err(_) => return envelope::error_reply(ErrorCode::EvalUnavailable),
         };
-        let mut run = Run::new(self, store, &at, principal);
+        let mut run = Run::new(self, store, &at, current, principal);
         run.reads = checks.then(Reads::default);
-        match eval::evaluate(&compiled, &function, &Args::new(), &at, &mut run) {
+        let answer = eval::evaluate(&compiled, &function, &Args::new(), &at, &mut run);
+        self.foreign.look_ahead(|ahead| {
+            let mut run = Run::new(self, store, ahead, false, principal);
+            drop(eval::evaluate(&compiled, &function, &Args::new(), ahead, &mut run));
+        });
+        match answer {
             Ok(o) => {
                 let mut out = vec![
                     ("outcome".into(), s("calculation")),
@@ -982,14 +1017,7 @@ impl Inner {
                 CalcError::Budget => budget_reply(),
                 CalcError::Cycle(path) => self.cycle_reply(&path, Some(&at), None),
                 CalcError::Refused(r) => r,
-                CalcError::Foreign(e) => match e.foreign_detail() {
-                    Some(d) => envelope::answer_reply(&Answer::foreign_unavailable(d), Cache::NoStore),
-                    None if e.code == crate::foreign::NAMESPACE_SUSPENDED => {
-                        let a = Answer::not_covered().with_error(e.code);
-                        a.map_or_else(|_| envelope::error_reply(e.code), |a| envelope::answer_reply(&a, Cache::NoStore))
-                    }
-                    None => envelope::error_reply(e.code),
-                },
+                CalcError::Foreign(e) => self.foreign_reply(&e, principal),
                 CalcError::Depth => envelope::error_reply(ErrorCode::EvalUnavailable),
                 CalcError::Unsupported(m) | CalcError::Store(m) => {
                     tracing::warn!(error = %m, "calc: the calculation could not be made");

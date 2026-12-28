@@ -643,7 +643,7 @@ fn chain_links(text: &str) -> usize {
 
 /// Whether a call's reads are current: it names no asof (a request naming one, past or future, stores
 /// nothing; G10, second review B1).
-fn is_current(query: Option<&str>) -> bool {
+pub(crate) fn is_current(query: Option<&str>) -> bool {
     !query.is_some_and(|q| q.split('&').any(|p| p.starts_with("asof=")))
 }
 
