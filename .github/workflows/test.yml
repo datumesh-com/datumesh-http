@@ -31,6 +31,8 @@ jobs:
       DATUMESH_PGVECTOR_URL: postgres://postgres:postgres@localhost:5432/postgres
     steps:
       - uses: actions/checkout@v7
+      # The tests link more programs than the runner's free disk holds (as in datumesh-local).
+      - run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL; df -h /
         with:
           submodules: true
       - run: rustup toolchain install ${{ matrix.toolchain }} --profile minimal && rustup default ${{ matrix.toolchain }}
