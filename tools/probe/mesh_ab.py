@@ -17,7 +17,7 @@ KEY = os.path.join(W, "mesh.key")
 def env(db, extra=None):
     e = dict(os.environ, DATABASE_URL=PGU + db, DATUMESH_HOST=HOST, DATUMESH_KEY_FILE=KEY, DATUMESH_LISTEN=f"127.0.0.1:{PORT}",
              DATUMESH_RATE_LIMITS="false", DATUMESH_BUDGET_MS="600000", DATUMESH_PUBLISH_DOMAINS="", DATUMESH_LOG_FORMAT="text", RUST_LOG="warn",
-             DATUMESH_POOL_SIZE="8")
+             DATUMESH_POOL_SIZE="8", DATUMESH_PROBE_UNCHECKED="1")
     for k in ("INDEX", "CATALOG", "FIND", "SERIES"): e[f"DATUMESH_{k}_FIRST_BUILD_DELAY_SECS"] = "1000000"
     e["DATUMESH_LISTING_FIRST_DELAY_SECS"] = "1000000"
     e.update(extra or {}); return e

@@ -30,7 +30,8 @@ jobs:
           git diff --stat Cargo.lock | tail -1
           ls -l out
       - name: measure
-        run: python3 tools/probe/mesh_ab.py 2000 6 ${{ matrix.mode }} out/without out/with 2>&1 | tee measure.log
+        shell: bash
+        run: set -o pipefail; python3 tools/probe/mesh_ab.py 2000 6 ${{ matrix.mode }} out/without out/with 2>&1 | tee measure.log
       - uses: actions/upload-artifact@v7
         if: always()
         with: { name: "measure-${{ matrix.mode }}", path: measure.log, retention-days: 14 }

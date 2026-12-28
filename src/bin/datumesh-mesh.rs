@@ -139,8 +139,13 @@ fn main() {
             let opts = datumesh_http::publish::PublishOptions { clock: Arc::new(SystemClock), backfill };
             let s = store(4);
             let t = std::time::Instant::now();
-            let p = datumesh_http::publish::publish_stored_checked_lanes(&s, &key, &host, &owned, std::path::Path::new(file), &opts)
-                .unwrap_or_else(|e| fail(e));
+            // THIS BRANCH ONLY (row 22): the probe's books carry no tests; its publish skips the public rule.
+            let p = if std::env::var("DATUMESH_PROBE_UNCHECKED").is_ok() {
+                datumesh_http::publish::publish_stored_lanes(&s, &key, &host, &owned, std::path::Path::new(file), &opts)
+            } else {
+                datumesh_http::publish::publish_stored_checked_lanes(&s, &key, &host, &owned, std::path::Path::new(file), &opts)
+            }
+            .unwrap_or_else(|e| fail(e));
             for w in &p.warnings {
                 eprintln!("warning: {w}");
             }
