@@ -80,6 +80,10 @@ use datumesh_http::config::read_secret_file;
 use datumesh_http::{Config, Mesh};
 use datumesh_store::{migrate, PgStore, PoolOptions, Store};
 
+#[cfg(feature = "mimalloc")]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn fail(msg: impl std::fmt::Display) -> ! {
     eprintln!("datumesh-mesh: {msg}");
     std::process::exit(1);

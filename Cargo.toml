@@ -54,6 +54,12 @@ serde_json = "1.0.145"
 # NFC of queries and catalogue text (`find`, CONTRACT-build2-part2-read R3); already in the lock through idna.
 unicode-normalization = "0.1"
 
+# THIS BRANCH ONLY (row 22): the allocator of the static program, behind a feature, to measure it on the mesh.
+mimalloc = { version = "0.1.52", default-features = false, optional = true }
+
+[features]
+mimalloc = ["dep:mimalloc"]
+
 [dev-dependencies]
 reqwest = { version = "0.12.23", default-features = false, features = ["json"] }
 jsonschema = { version = "0.33.0", default-features = false }

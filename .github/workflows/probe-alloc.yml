@@ -1,0 +1,36 @@
+# THIS BRANCH ONLY (row 22): datumesh-mesh built without and with mimalloc, measured at the runner with PostgreSQL. Never in a release.
+name: probe-alloc
+on: { push: { branches: [allocator-2] } }
+jobs:
+  measure:
+    name: measure (${{ matrix.mode }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [control, real]
+    services:
+      postgres:
+        image: pgvector/pgvector@sha256:c8483555ce48101872f888c1df8a895ff689d6c7c7a5f7ac266475f9dfe89e0b # 0.8.6-pg16-trixie, as the test workflow
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install 1.99 --profile minimal && rustup default 1.99
+      # not --locked: the feature adds mimalloc to the lock, nothing else moves
+      - name: build without and with
+        run: |
+          mkdir out
+          cargo build --release --bin datumesh-mesh && cp target/release/datumesh-mesh out/without
+          cargo build --release --bin datumesh-mesh --features mimalloc && cp target/release/datumesh-mesh out/with
+          git diff --stat Cargo.lock | tail -1
+          ls -l out
+      - name: measure
+        run: python3 tools/probe/mesh_ab.py 2000 6 ${{ matrix.mode }} out/without out/with 2>&1 | tee measure.log
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: "measure-${{ matrix.mode }}", path: measure.log, retention-days: 14 }
