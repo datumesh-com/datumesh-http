@@ -137,7 +137,8 @@ pub fn world_lines() -> Vec<String> {
 }
 
 pub async fn world(label: &str) -> Served {
-    serve_lite(label, &world_lines(), None, |_| {}).await
+    // `every_way` asks more calculations than one address may in a minute: the limit has tests of its own.
+    serve_lite(label, &world_lines(), None, |c| c.rate.calc_per_ip = 1_000_000).await
 }
 
 /// What a feed process does: a handle of its own on the store's file, the lines published at the k-th time. The mesh is not

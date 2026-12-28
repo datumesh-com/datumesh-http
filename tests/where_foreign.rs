@@ -2,7 +2,7 @@
 //! specification before the source, NOT compiled or run here. PostgreSQL, two meshes as `foreign_new_way.rs` makes them; the
 //! lifetime of a current cell is one second.
 //!
-//! The lists of another mesh's recorded functions are not read today (`E_FOREIGN_UNAVAILABLE`, `foreign.rs`), and the contract leaves
+//! The lists of another mesh's recorded functions are not read today (`E_INPUT_UNAVAILABLE`, `foreign.rs`), and the contract leaves
 //! open whether `where` reads them. So a figure here over the other mesh's ROWS must be either right or refused with that code, never
 //! anything else: this mesh holds single cells of the other one, and a count over those is a wrong figure without a word.
 //! [`right_or_refused`] prints which it was.
@@ -102,7 +102,7 @@ async fn right_or_refused(a: &Node, f: &str, day: &str, want: &str, what: &str) 
         None => {
             let json = r.json();
             let code = json.get("error").and_then(Value::as_str);
-            assert_eq!(code, Some("E_FOREIGN_UNAVAILABLE"), "{what}: {f} of {day}: {}", r.text());
+            assert_eq!(code, Some("E_INPUT_UNAVAILABLE"), "{what}: {f} of {day}: {}", r.text());
             assert!(json.get("receipt").is_none(), "{what}: {}", r.text());
         }
     }
