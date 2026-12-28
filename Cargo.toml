@@ -79,9 +79,9 @@ opt-level = 3
 [package.metadata.docs.rs]
 all-features = true
 
-# THIS BRANCH ONLY, never in a release: the joined branches of the libraries, until they are on crates.io.
+# THIS BRANCH ONLY, never in a release: the branches of the libraries, until they are on crates.io.
 [patch.crates-io]
-datumesh-core = { git = "https://github.com/datumesh-com/datumesh-core", rev = "c567bd74861c96a9a2fd011efb873ce945b69384" }
-datumesh-store = { git = "https://github.com/datumesh-com/datumesh-store", rev = "3c1560a42fd35c5fb1b6d32a5ad66cc43e82b8d5" }
-datumesh-engine = { git = "https://github.com/datumesh-com/datumesh-engine", rev = "00990d2bfb7dcf95e43119a3ac83585c76892352" }
-datumesh-formula = { git = "https://github.com/datumesh-com/datumesh-formula", rev = "15325ca5819f19f8aaf667f81eb4ec98f299a1a1" }
+datumesh-core = { git = "https://github.com/datumesh-com/datumesh-core", rev = "eb69bc2a8210b22631fb85229c9b2c733c11479b" }
+datumesh-store = { git = "https://github.com/datumesh-com/datumesh-store", rev = "938628b5fcceed2742292d66724c5c61a90113a6" }
+datumesh-engine = { git = "https://github.com/datumesh-com/datumesh-engine", rev = "2b1f9c939f13cb5e10e791d91639ab345f0c4ff8" }
+datumesh-formula = { git = "https://github.com/datumesh-com/datumesh-formula", rev = "3fae191090e8edfddf30be5f37334f6a8dde650b" }
