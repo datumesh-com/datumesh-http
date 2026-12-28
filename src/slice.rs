@@ -678,6 +678,35 @@ fn probe_slice(target: &Target, pick: &dyn Fn(&str, &Value) -> Option<Value>) ->
     Slice::from_value(&Value::Object(members)).ok()
 }
 
+/// What a list of the rows of a value holds (SPEC 4.4, 15.13 `where`), in words: `<the read>: rows whose value is <value>`, as a
+/// formula writes them. `None` when the slice object `slice` is no value slice. For `/explain`, and for the lineage of a
+/// calculation of datumesh-local. Provisional.
+pub fn rows_text(slice: &Value) -> Option<String> {
+    let slice = Slice::from_value(slice).ok()?;
+    let (cells, value) = slice.value_part()?;
+    let literal = |ty: &str, text: &str| match ty {
+        "string" => format!("\"{}\"", text.replace('"', "\"\"")),
+        _ => text.to_string(),
+    };
+    let cells = cells.to_value();
+    let mut args = Vec::new();
+    for (name, a) in cells.get("args").and_then(Value::as_object)? {
+        let of = |k: &str| match a.get(k) {
+            Some(Value::Bool(b)) => b.to_string(),
+            v => v.and_then(Value::as_str).unwrap_or_default().to_string(),
+        };
+        let ty = of("type");
+        let text = match a {
+            Value::String(open) => open.clone(),
+            _ if a.get("lo").is_some() => format!("[{}..{}]", literal(&ty, &of("lo")), literal(&ty, &of("hi"))),
+            _ => literal(&ty, &of("value")),
+        };
+        args.push(format!("{name}: {text}"));
+    }
+    let value = literal(value.ty().as_str(), value.lexical());
+    Some(format!("{}({}): rows whose value is {value}", slice.function_name(), args.join(", ")))
+}
+
 pub(crate) fn arrow_stream(
     members: &[SliceValue],
     open: &[String],

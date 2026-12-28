@@ -964,7 +964,7 @@ async fn blob(State(mesh): State<Mesh>, Path(sha): Path<String>, headers: Header
 #[utoipa::path(get, path = "/explain/{cell}",
     params(("cell" = String, Path, description = "As for /cell; `depth=` (default 4, at most 16) bounds the walk.")),
     responses(
-        (status = 200, description = "`{\"envelope\", \"inputs\": [{\"entry\", \"envelope\", \"inputs\"} | {\"entry\", \"slice\", \"members\"}], \"truncated\"}`", content_type = "application/json"),
+        (status = 200, description = "`{\"envelope\", \"inputs\": [{\"entry\", \"envelope\", \"inputs\"} | {\"entry\", \"slice\", \"members\", \"rows\"?}], \"truncated\"}`", content_type = "application/json"),
         (status = 202, description = "`pending`: the cell is being computed; ask again", content_type = "application/json"),
         (status = 400, description = "`bad_request`", content_type = "application/json"),
         (status = 404, description = "`not_covered`", content_type = "application/json"),
@@ -1005,7 +1005,8 @@ async fn explain(State(mesh): State<Mesh>, uri: Uri, headers: HeaderMap, req: Re
 }
 
 impl Inner {
-    /// An envelope with its inputs' envelopes, `depth` levels down, at most `budget` nodes.
+    /// An envelope with its inputs' envelopes, `depth` levels down, at most `budget` nodes. A list of the rows of a value
+    /// (`where`, 15.13) also says so in words, as `rows`.
     fn explain_node(&self, envelope: Value, depth: usize, budget: &mut usize) -> Value {
         let inputs: Vec<String> = envelope
             .get("receipt")
@@ -1031,6 +1032,9 @@ impl Inner {
                 let mut node = vec![("entry".to_string(), Value::String(e.clone()))];
                 if let Some((members, slice)) = crate::manifest_route::count_and_slice(self, &e) {
                     node.push(("members".to_string(), envelope::num(members)));
+                    if let Some(rows) = crate::slice::rows_text(&slice) {
+                        node.push(("rows".to_string(), Value::String(rows)));
+                    }
                     node.push(("slice".to_string(), slice));
                 }
                 out.push(Value::Object(node));

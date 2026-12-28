@@ -22,7 +22,7 @@ use datumesh_core::{Answer, ErrorCode, Fault, Receipt, Scalar, Slice, Stopped, T
 use datumesh_formula::definition::{add_object_lists, Callees};
 use datumesh_formula::eval::{self, Args, Binding, CellKey, PatternArg, SliceKey, Stop, Version, World};
 use datumesh_formula::{check_descriptor, define, read_names, Code, Compiled, Env, Function, Signature};
-use datumesh_store::Store;
+use datumesh_store::{KeySet, SliceValue, Store};
 
 use crate::apikeys::Principal;
 use crate::call::canonical_call;
@@ -285,7 +285,7 @@ impl<'a> Run<'a> {
         let t = self.asof.clone();
         // Keyset pages of PAGE members (7a (i)): each page's budget is checked, and its receipts are read with one call.
         let remaining = FUEL.saturating_sub(self.used) as usize;
-        let mut pages: Vec<datumesh_store::SliceValue> = Vec::new();
+        let mut pages: Vec<SliceValue> = Vec::new();
         let mut after: Option<Vec<u8>> = None;
         loop {
             self.tick().map_err(|_| CalcError::Budget)?;
@@ -301,15 +301,20 @@ impl<'a> Run<'a> {
                 break;
             }
         }
-        let mut out = Vec::with_capacity(pages.len());
-        for chunk in pages.chunks(PAGE) {
+        self.listed(&slice.name, &pages)
+    }
+
+    /// The members `found` of a stored function's slice, each noted as read, with its receipt.
+    fn listed(&mut self, name: &str, found: &[SliceValue]) -> Result<Vec<(Args, Version)>, CalcError> {
+        let mut out = Vec::with_capacity(found.len());
+        for chunk in found.chunks(PAGE) {
             let labels = self.trust_labels(chunk.iter().map(|sv| sv.version.receipt_hash.as_str()).collect())?;
             for sv in chunk {
                 self.tick().map_err(|_| CalcError::Budget)?;
                 let args = testrun::plain_args(&sv.cell.args);
                 let receipt = sv.version.receipt_hash.clone();
                 let trust = labels.get(&receipt).cloned().unwrap_or_default();
-                self.note(&slice.name, &args, Some(&receipt), &trust);
+                self.note(name, &args, Some(&receipt), &trust);
                 let version = Version {
                     value: sv.value.clone(),
                     receipt_hash: receipt,
@@ -450,6 +455,19 @@ impl Run<'_> {
         Ok(out)
     }
 
+    /// A stored function's slice of cells as the store takes it, for a read of its rows by value or at keys (15.13); `None`
+    /// when its name is not bound. The rule of the function is asked as for the whole slice.
+    fn cells_of(&mut self, slice: &SliceKey) -> Result<Option<Slice>, Stop<CalcError>> {
+        let bound = testrun::binding_of(self.store, &self.overlay, &slice.name, &self.asof);
+        let Some((hash, _)) = bound.map_err(|e| Stop::World(CalcError::Store(e)))? else { return Ok(None) };
+        if let Some(e) = self.refusal(&slice.name, &slice.name) {
+            return Err(Stop::World(e));
+        }
+        let b = self.compile(&slice.name, &hash).map_err(Stop::World)?;
+        let cells = Slice::from_value(&eval::slice_object(&b.function, slice));
+        cells.map(Some).map_err(|e| Stop::World(store_err(e)))
+    }
+
     /// Whether the function `name` can stop, asked once.
     fn can_stop(&mut self, name: &str) -> Result<bool, CalcError> {
         if let Some(known) = self.stops.get(name) {
@@ -542,6 +560,48 @@ impl World for Run<'_> {
             return Err(Stop::World(e));
         }
         let members = self.each(slice, cells)?;
+        self.charge(members.len() as u64)?;
+        Ok(members)
+    }
+
+    fn members_where(&mut self, slice: &SliceKey, value: &Scalar) -> Result<Vec<(Args, Version)>, Stop<CalcError>> {
+        self.charge(1)?;
+        let Some(cells) = self.cells_of(slice)? else { return Ok(Vec::new()) };
+        let rows = Slice::by_value(cells, value.clone()).map_err(|e| Stop::World(store_err(e)))?;
+        // The rows that once had the value are looked at too, and are no fuel; more than the fuel left is refused before.
+        let left = FUEL.saturating_sub(self.used) as usize;
+        match self.store.value_candidates(&rows, left.saturating_add(1)) {
+            Ok(n) if n > left => return Err(Stop::World(CalcError::Budget)),
+            Ok(_) | Err(datumesh_store::Error::Unsupported(_)) => {}
+            Err(e) => return Err(Stop::World(store_err(e))),
+        }
+        let found = self.store.slice_values(&rows, &self.asof).map_err(|e| Stop::World(store_err(e)))?;
+        let members = self.listed(&slice.name, &found).map_err(Stop::World)?;
+        self.charge(members.len() as u64)?;
+        Ok(members)
+    }
+
+    fn members_at_keys(
+        &mut self,
+        slice: &SliceKey,
+        names: &[String],
+        keys: &[Vec<Scalar>],
+    ) -> Result<Vec<(Args, Version)>, Stop<CalcError>> {
+        self.charge(1)?;
+        let Some(cells) = self.cells_of(slice)? else {
+            return if keys.is_empty() { Ok(Vec::new()) } else { Err(Stop::Code(Code::Absent)) };
+        };
+        let at = KeySet::new(names.iter().cloned(), keys.iter().cloned()).map_err(|e| Stop::World(store_err(e)))?;
+        let found = self.store.slice_values_at(&cells, &at, &self.asof).map_err(|e| Stop::World(store_err(e)))?;
+        if found.len() > FUEL.saturating_sub(self.used) as usize {
+            return Err(Stop::World(CalcError::Budget));
+        }
+        // Every key has at least one cell with a value.
+        let with: HashSet<Vec<Scalar>> = found.iter().filter_map(|v| at.key_of(&v.cell.args)).collect();
+        if with.len() < at.len() {
+            return Err(Stop::Code(Code::Absent));
+        }
+        let members = self.listed(&slice.name, &found).map_err(Stop::World)?;
         self.charge(members.len() as u64)?;
         Ok(members)
     }

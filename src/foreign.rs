@@ -61,7 +61,7 @@ use datumesh_core::{
     KeyDoc, MeshDoc, Receipt, Request, Resolver, Scalar, Slice, Stopped,
 };
 use datumesh_engine::{
-    Budget, Clock, Engine, EvalError, FnBinding, Input, Inputs, Member, Runtime, SlicePattern, Stopping,
+    Budget, Clock, Engine, EvalError, FnBinding, Input, Inputs, KeySet, Member, Runtime, SlicePattern, Stopping,
 };
 use datumesh_store::{ChangeMarker, MemberSet, Store};
 
@@ -744,6 +744,11 @@ impl Foreign {
                         citing.as_deref(),
                         deadline,
                     );
+                    // Nor does one that has no row: such a list was read at the keys of other lists.
+                    let own = |s: &Slice| self.is_recorded(s) && !self.is_foreign(&s.function_name());
+                    if m.as_ref().is_some_and(|m| own(m.slice())) {
+                        continue;
+                    }
                     for x in m.iter().flat_map(|m| m.members()) {
                         // The member as it is now: its own receipt may be another of the same value.
                         let now = self.receipt_now(x, asof)?.map_or_else(|| x.clone(), |(h, _)| h);
@@ -882,8 +887,13 @@ impl Foreign {
     fn stored_list(&self, entry: &str) -> Option<(Slice, MemberSet)> {
         let row = self.store.member_set(entry).ok().flatten()?;
         let slice = Slice::from_json(&row.slice).ok()?;
-        let desc = crate::unrunnable::descriptor(&self.store.descriptor(slice.fn_hash())?).ok()?;
-        (desc.lang == "stored").then_some((slice, row))
+        self.is_recorded(&slice).then_some((slice, row))
+    }
+
+    /// Whether `slice` is of recorded cells, not of worked-out ones.
+    fn is_recorded(&self, slice: &Slice) -> bool {
+        let desc = self.store.descriptor(slice.fn_hash()).and_then(|b| crate::unrunnable::descriptor(&b).ok());
+        desc.is_some_and(|d| d.lang == "stored")
     }
 
     /// Whether the list `entry`, cited by a receipt of `cited_at`, still has the members it had, with the same values.
@@ -907,6 +917,19 @@ impl Foreign {
         let members =
             crate::manifest_route::members_for_reader(&*self.store, engine, metrics, entry, Some(cited_at), deadline);
         let Some(members) = members else { return Ok(false) };
+        let slice = members.slice();
+        // Recorded cells without a row: the list was read at the keys of other lists (`for_each` over `where`, 15.13), and the
+        // entry does not say so. It is judged as the whole list, which stands when it has these members and no other: a new cell
+        // at one of the keys is named by nothing.
+        if !slice.is_version_slice() && self.is_recorded(slice) {
+            let cited = members.members().len();
+            let now = self.store.slice_member_hashes(slice, asof, cited + 1);
+            if now.map_err(|e| ForeignError::unavailable(format!("store: {e}")))?.len() != cited
+                || !self.means(&slice.function_name(), slice.fn_hash(), asof)?
+            {
+                return Ok(false);
+            }
+        }
         for m in members.members() {
             if !matches!(self.receipt_now(m, asof)?, Some((_, true))) {
                 return Ok(false);
@@ -1054,6 +1077,24 @@ impl Through<'_> {
     }
 }
 
+impl Through<'_> {
+    /// Before a list of `fn_name` is read, whole, by value or at keys: the name brought up to date. A list of another mesh's
+    /// recorded function is refused, whatever part of it is asked: which cells it has is known to that mesh alone.
+    fn pre_list(&mut self, fn_name: &str) -> Result<(), EvalError> {
+        if !self.foreign.is_foreign(fn_name) {
+            return Ok(());
+        }
+        self.foreign.ensure_name(fn_name).map_err(noted)?;
+        match self.inner.binding_peek(fn_name, None)? {
+            Some(b) if b.descriptor.lang == "stored" => Err(ForeignError::unavailable(format!(
+                "{fn_name}: slices of foreign stored functions are not read in 0.1.0"
+            ))
+            .eval()),
+            _ => Ok(()),
+        }
+    }
+}
+
 impl Inputs for Through<'_> {
     fn read(&mut self, fn_name: &str, args: &Args) -> Result<Scalar, EvalError> {
         self.pre(fn_name, args, None)?;
@@ -1071,18 +1112,23 @@ impl Inputs for Through<'_> {
     }
 
     fn read_slice(&mut self, fn_name: &str, pattern: &SlicePattern) -> Result<Vec<Member>, EvalError> {
-        if self.foreign.is_foreign(fn_name) {
-            self.foreign.ensure_name(fn_name).map_err(noted)?;
-            if let Some(b) = self.inner.binding_peek(fn_name, None)? {
-                if b.descriptor.lang == "stored" {
-                    return Err(ForeignError::unavailable(format!(
-                        "{fn_name}: slices of foreign stored functions are not read in 0.1.0"
-                    ))
-                    .eval());
-                }
-            }
-        }
+        self.pre_list(fn_name)?;
         self.inner.read_slice(fn_name, pattern)
+    }
+
+    fn read_where(&mut self, fn_name: &str, pattern: &SlicePattern, value: &Scalar) -> Result<Vec<Member>, EvalError> {
+        self.pre_list(fn_name)?;
+        self.inner.read_where(fn_name, pattern, value)
+    }
+
+    fn read_slice_at_keys(
+        &mut self,
+        fn_name: &str,
+        pattern: &SlicePattern,
+        keys: &KeySet,
+    ) -> Result<Vec<Member>, EvalError> {
+        self.pre_list(fn_name)?;
+        self.inner.read_slice_at_keys(fn_name, pattern, keys)
     }
 
     fn read_slice_at(

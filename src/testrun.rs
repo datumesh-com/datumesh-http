@@ -748,6 +748,43 @@ impl<S: Store + ?Sized> World for Run<'_, S> {
         Ok(out)
     }
 
+    fn members_where(&mut self, slice: &SliceKey, value: &Scalar) -> Result<Vec<(Args, Version)>, Stop<RunError>> {
+        // The whole list as the test's inputs leave it, and of it the rows with the value.
+        let mut members = self.slice(slice).map_err(Stop::World)?;
+        members.retain(|(_, v)| v.value == *value);
+        if members.is_empty() {
+            self.events.insert(format!("empty:{}", slice.name));
+        }
+        Ok(members)
+    }
+
+    fn members_at_keys(
+        &mut self,
+        slice: &SliceKey,
+        names: &[String],
+        keys: &[Vec<Scalar>],
+    ) -> Result<Vec<(Args, Version)>, Stop<RunError>> {
+        let wanted: BTreeSet<&[Scalar]> = keys.iter().map(Vec::as_slice).collect();
+        let key_of = |args: &Args| -> Option<Vec<Scalar>> { names.iter().map(|n| args.get(n).cloned()).collect() };
+        let mut found: BTreeSet<Vec<Scalar>> = BTreeSet::new();
+        let mut members = self.slice(slice).map_err(Stop::World)?;
+        members.retain(|(args, _)| match key_of(args) {
+            Some(key) if wanted.contains(key.as_slice()) => {
+                found.insert(key);
+                true
+            }
+            _ => false,
+        });
+        if found.len() < wanted.len() {
+            self.events.insert(format!("absent:{}", slice.name));
+            return Err(Stop::Code(Code::Absent));
+        }
+        if members.is_empty() {
+            self.events.insert(format!("empty:{}", slice.name));
+        }
+        Ok(members)
+    }
+
     fn versions(&mut self, cell: &CellKey, _from: &str, _to: &str) -> Result<Vec<Version>, Stop<RunError>> {
         Err(Stop::World(RunError(format!("the versions of {} are not read by a test run", cell.name))))
     }

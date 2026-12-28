@@ -935,6 +935,7 @@ pub fn datumesh_http::recheck::check(&datumesh_engine::engine::Engine, &(dyn dat
 pub fn datumesh_http::recheck::parse(&[alloc::string::String]) -> core::result::Result<(datumesh_http::recheck::Options, alloc::vec::Vec<alloc::string::String>, bool), alloc::string::String>
 pub mod datumesh_http::slice
 pub const datumesh_http::slice::ARROW: &str
+pub fn datumesh_http::slice::rows_text(&datumesh_core::json::Value) -> core::option::Option<alloc::string::String>
 pub mod datumesh_http::vectors
 pub fn datumesh_http::vectors::excel_descriptor(&datumesh_core::json::Value) -> core::option::Option<datumesh_core::json::Value>
 pub fn datumesh_http::vectors::import<S: datumesh_store::Store + ?core::marker::Sized>(&S, &std::path::Path, &str) -> datumesh_core::json::Value

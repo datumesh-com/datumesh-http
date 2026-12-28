@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased: the rows whose value is this (SPEC 15.13; provisional)
+
+Requires the unreleased datumesh-core, datumesh-store, datumesh-engine and datumesh-formula with `where`. **Dump the database, then run
+`datumesh-mesh migrate` before this version serves** (or start it with `DATUMESH_MIGRATE=1`): store migration 24 on PostgreSQL, 20 on SQLite, two
+new tables, one of them filled from the recorded versions. **Going back needs the dump:** `migrate` of 0.7.2 and earlier refuses the database
+afterwards (`the database has migration 24, which this version does not know`).
+
+- **A figure that uses `where(read, value)`** is answered in every way of asking: `/cell`, a batch, a job, `/whatif`, `/x/calc`, a test of a function. It rests on
+  the rows that have the value and on no other: a row that comes in, leaves or is recorded late is seen at the next question,
+  and only the licences of the rows listed count.
+- **`/explain` says what such a list holds**: beside `entry`, `members` and `slice`, `rows`, for example `data.example.org/date(id: *): rows whose value
+  is 2026-03-01`. The function `slice::rows_text` gives it.
+- **Over another mesh's recorded function** `where` is refused as any list of one is (`E_INPUT_UNAVAILABLE`).
+- **`/x/calc` lists in its lineage only the rows found**, and counts the rows that once had the value against its limit, not as steps.
+
 ## Unreleased: a formula that stops (SPEC 15.12; provisional)
 
 Requires the unreleased datumesh-core, datumesh-store, datumesh-engine and datumesh-formula with the word `stop`.
