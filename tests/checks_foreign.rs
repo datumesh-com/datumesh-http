@@ -293,7 +293,8 @@ async fn a_mesh_that_did_not_look_at_everything_makes_the_answer_unfinished() {
     let there = js(&b.get(&format!("/cell/{}/ledger/balance?account=1200&dm_checks=1", w::ns_of(B))).await);
     assert_eq!(there["checks"]["unfinished"], true, "the premise: {there}");
     let r = a.get(&format!("{}&dm_checks=1", cell("sheet/line", "account=1200"))).await;
-    let c = &js(&r)["checks"];
+    let v = js(&r);
+    let c = &v["checks"];
     assert_eq!(c["unfinished"], true, "{}", r.text());
     let word = if c["not_agreed"] == 0 { "not_checked" } else { "not_agreed" };
     assert_eq!(c["status"], word, "a part never agrees: {}", r.text());

@@ -999,7 +999,7 @@ async fn explain(State(mesh): State<Mesh>, uri: Uri, headers: HeaderMap, req: Re
     }
     // The checks are asked at `/cell` and `/slice` (16.10): here the name is as reserved as any `dm_` one.
     if crate::call::split_checks(&rest).1 {
-        return to_response(envelope::bad_request_reply(ErrorCode::CanonArgName));
+        return to_response(envelope::bad_request_reply(crate::call::reserved_code(&rest)));
     }
     let depth = depth.min(16);
     let reader = inner.reader_of(principal.as_ref());

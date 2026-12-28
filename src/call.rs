@@ -366,6 +366,16 @@ pub fn with_checks(rest: &str) -> String {
     format!("{rest}{sep}{CHECKS}")
 }
 
+/// The code of the refusal of `rest` for `dm_checks=1` where nothing takes it off: a call's query takes an `asof` alone
+/// (5.8), and a cell URI's argument may not have the name (2.4). Provisional.
+pub fn reserved_code(rest: &str) -> ErrorCode {
+    if is_call(rest) {
+        ErrorCode::ParseUri
+    } else {
+        ErrorCode::CanonArgName
+    }
+}
+
 /// The canonical instant of an `asof` as a request may write it (a date is the end of that day); any other text as it is.
 /// Provisional.
 pub fn canonical_asof(text: &str) -> String {

@@ -150,6 +150,7 @@ pub fn datumesh_http::call::Bindings::remember(&self, &str, &alloc::rcs::arc::Ar
 pub fn datumesh_http::call::canonical_asof(&str) -> alloc::string::String
 pub fn datumesh_http::call::format_pinned(&datumesh_core::model::Reference) -> alloc::string::String
 pub fn datumesh_http::call::is_call(&str) -> bool
+pub fn datumesh_http::call::reserved_code(&str) -> datumesh_core::error::ErrorCode
 pub fn datumesh_http::call::resolve(&str, &str, &alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>, &dyn datumesh_http::call::Bindings, bool) -> core::result::Result<alloc::rcs::arc::Arc<datumesh_http::call::Target>, datumesh_http::call::Rejection>
 pub fn datumesh_http::call::resolve_call(&str, &str, &alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>, &dyn datumesh_http::call::Bindings, bool) -> core::result::Result<alloc::rcs::arc::Arc<datumesh_http::call::Target>, datumesh_http::call::Rejection>
 pub fn datumesh_http::call::resolve_uri(&str, &str, &dyn datumesh_http::call::Bindings, bool) -> core::result::Result<alloc::rcs::arc::Arc<datumesh_http::call::Target>, datumesh_http::call::Rejection>
@@ -194,6 +195,7 @@ pub fn datumesh_http::checks::OtherMeshes::any(&self) -> bool
 pub fn datumesh_http::checks::OtherMeshes::checks(&self, &datumesh_core::model::Cell, core::option::Option<&str>) -> core::result::Result<datumesh_core::checks::Checks, datumesh_http::checks::Unsaid>
 pub fn datumesh_http::checks::OtherMeshes::says(&self, &str, core::option::Option<&str>) -> bool
 impl datumesh_http::checks::OtherMeshes for datumesh_http::foreign::Foreign
+pub fn datumesh_http::foreign::Foreign::any(&self) -> bool
 pub fn datumesh_http::foreign::Foreign::checks(&self, &datumesh_core::model::Cell, core::option::Option<&str>) -> core::result::Result<datumesh_core::checks::Checks, datumesh_http::checks::Unsaid>
 pub fn datumesh_http::foreign::Foreign::says(&self, &str, core::option::Option<&str>) -> bool
 pub fn datumesh_http::checks::class_of(&str) -> core::option::Option<(&str, &str)>
@@ -660,11 +662,12 @@ pub fn datumesh_http::foreign::Foreign::mesh(&self, &str) -> core::result::Resul
 pub fn datumesh_http::foreign::Foreign::prepare(&self, &datumesh_core::model::Cell, bool, core::option::Option<&str>) -> core::result::Result<(), datumesh_http::foreign::ForeignError>
 pub fn datumesh_http::foreign::Foreign::refresh_deps(&self, &str, &str) -> core::result::Result<bool, datumesh_http::foreign::ForeignError>
 pub fn datumesh_http::foreign::Foreign::take_invalidated(&self) -> alloc::vec::Vec<alloc::string::String>
-impl datumesh_http::checks::OtherMeshes for datumesh_http::foreign::Foreign
-pub fn datumesh_http::foreign::Foreign::checks(&self, &datumesh_core::model::Cell, core::option::Option<&str>) -> core::result::Result<datumesh_core::checks::Checks, datumesh_http::checks::Unsaid>
-pub fn datumesh_http::foreign::Foreign::says(&self, &str, core::option::Option<&str>) -> bool
 impl core::fmt::Debug for datumesh_http::foreign::Foreign
 pub fn datumesh_http::foreign::Foreign::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl datumesh_http::checks::OtherMeshes for datumesh_http::foreign::Foreign
+pub fn datumesh_http::foreign::Foreign::any(&self) -> bool
+pub fn datumesh_http::foreign::Foreign::checks(&self, &datumesh_core::model::Cell, core::option::Option<&str>) -> core::result::Result<datumesh_core::checks::Checks, datumesh_http::checks::Unsaid>
+pub fn datumesh_http::foreign::Foreign::says(&self, &str, core::option::Option<&str>) -> bool
 pub struct datumesh_http::foreign::KeyCache
 impl datumesh_http::foreign::KeyCache
 pub fn datumesh_http::foreign::KeyCache::get(&self, &str) -> core::option::Option<(datumesh_core::keys::KeyDoc, alloc::vec::Vec<u8>, std::time::Instant)>

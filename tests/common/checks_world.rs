@@ -314,21 +314,15 @@ pub async fn world(label: &str) -> Served {
     serve_with(books(label, true), None, |_| {}).await
 }
 
-/// The configuration of `host` whose limit of the walk is `n` cells. The name of the setting is the source's to choose: every
-/// variable that is asked for and has CHECKS in its name is answered with it.
+/// The configuration of `host` whose limit of the walk is `n` cells.
 pub fn limited(host: &str, n: u64) -> Config {
-    let asked = std::cell::Cell::new(false);
-    let c = Config::from_vars(|k| {
-        if k == "DATUMESH_HOST" {
-            return Some(host.to_string());
-        }
-        k.contains("CHECKS").then(|| {
-            asked.set(true);
-            n.to_string()
-        })
+    let c = Config::from_vars(|k| match k {
+        "DATUMESH_HOST" => Some(host.to_string()),
+        "DATUMESH_CHECKS_MAX" => Some(n.to_string()),
+        _ => None,
     })
     .unwrap_or_else(|e| panic!("a limit of {n}: {e}"));
-    assert!(asked.get(), "no setting for the walk's limit: no variable with CHECKS in its name was asked for");
+    assert_eq!(c.checks_max.to_string(), n.to_string(), "the setting is read");
     c
 }
 
@@ -370,13 +364,9 @@ pub fn third_day() -> String {
 /// The member `checks` exactly: how many are agreed, explained, not agreed and not checked, and the calls that do not agree.
 pub fn said(counts: [u64; 4], first: &[String]) -> Value {
     let [agreed, explained, not_agreed, not_checked] = counts;
-    let status = match counts {
-        [_, _, 1.., _] => "not_agreed",
-        [_, _, _, 1..] => "not_checked",
-        [_, 1.., _, _] => "explained",
-        [1.., _, _, _] => "agreed",
-        _ => "no_check",
-    };
+    let words =
+        [(not_agreed, "not_agreed"), (not_checked, "not_checked"), (explained, "explained"), (agreed, "agreed")];
+    let status = words.iter().find(|(n, _)| *n > 0).map_or("no_check", |(_, word)| *word);
     let mut v = json!({"agreed": agreed, "explained": explained, "not_agreed": not_agreed, "not_checked": not_checked, "status": status});
     if not_agreed > 0 {
         v["first_not_agreed"] = json!(first);

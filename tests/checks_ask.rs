@@ -299,6 +299,31 @@ async fn another_value_another_place_or_twice_is_refused_as_any_reserved_name_is
     says(&m, &asking(&w::cell("ledger/balance", "account=1200")), "1557", &w::of_1200(), "the right one").await;
 }
 
+/// A table has no place for the checks of its rows, and an explanation is no figure: the question is refused there, not passed over.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_table_and_an_explanation_refuse_the_question() {
+    let m = w::world("ck-tables").await;
+    for f in ["ledger/movement", "ledger/bank"] {
+        for format in ["csv", "arrow"] {
+            let path = w::slice(f, &format!("account=1200&day=*&format={format}"));
+            assert_eq!(m.raw(&path).await.0, 200, "{path}: the table as ever");
+            let r = m.get_any(&asking(&path)).await;
+            assert_eq!((r.status, r.json["error"].as_str()), (400, Some("E_PARSE_URI")), "{path}: {}", w::text(&r));
+        }
+    }
+    // Arrow by the header alone.
+    let path = asking(&w::slice("ledger/movement", "account=1200&day=*"));
+    let sent = m.http.get(format!("{}{path}", m.base)).header("accept", "application/vnd.apache.arrow.stream").send();
+    let r = sent.await.unwrap();
+    let (status, body) = (r.status().as_u16(), r.bytes().await.unwrap());
+    let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    assert_eq!((status, v["error"].as_str()), (400, Some("E_PARSE_URI")), "{path}, Accept: {v}");
+    let path = format!("/explain/{}?account=1200", at("ledger/balance"));
+    assert_eq!(m.raw(&path).await.0, 200, "{path}: the explanation as ever");
+    let r = m.get_any(&asking(&path)).await;
+    assert_eq!((r.status, r.json["error"].as_str()), (400, Some("E_CANON_ARG_NAME")), "{path}: {}", w::text(&r));
+}
+
 // ---- 5. an argument named checks ------------------------------------------------------------------------------------------------------
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

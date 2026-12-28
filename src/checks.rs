@@ -75,15 +75,20 @@ impl Fetched {
     }
 }
 
-/// A class of another mesh as last asked for: none when the name is no class there.
-type Held = Option<Arc<ClassDescriptor>>;
+/// What a mesh said of a name when it was last asked, and when.
+#[derive(Clone)]
+struct Held {
+    /// The class, or that the name is none there; `None` when it is not known.
+    class: Option<Option<Arc<ClassDescriptor>>>,
+    at: Instant,
+}
 
 /// The classes of other meshes, as far as their checks were asked for, each kept for a time. One that could not be had is
 /// kept as such for as long. Provisional.
 pub struct ClassesThere {
     keep: Duration,
-    /// By name and instant (empty: now): the class, or that it is not known.
-    held: Mutex<HashMap<(String, String), (Option<Held>, Instant)>>,
+    /// By name and instant (empty: now).
+    held: Mutex<HashMap<(String, String), Held>>,
 }
 
 impl std::fmt::Debug for ClassesThere {
@@ -112,7 +117,7 @@ impl ClassesThere {
         let key = (class.to_string(), asof.unwrap_or_default().to_string());
         let known = self.held.lock().unwrap_or_else(|p| p.into_inner()).get(&key).cloned();
         let found = match known {
-            Some((found, at)) if at.elapsed() < self.keep => found,
+            Some(held) if held.at.elapsed() < self.keep => held.class,
             _ => {
                 let found = match client.class(host, class, asof) {
                     Ok(c) => Some(c.map(Arc::new)),
@@ -125,7 +130,7 @@ impl ClassesThere {
                 if held.len() >= CLASSES_HELD {
                     held.clear();
                 }
-                held.insert(key, (found.clone(), Instant::now()));
+                held.insert(key, Held { class: found.clone(), at: Instant::now() });
                 found
             }
         };

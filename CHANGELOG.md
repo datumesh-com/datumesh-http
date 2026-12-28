@@ -8,7 +8,7 @@ Requires the unreleased datumesh-core, datumesh-store, datumesh-engine and datum
 - **`dm_checks=1`, the last parameter of the query at `/cell`**, asks what the checks on the figure's way say: `checks` in the envelope, beside a
   value only. In a batch each request asks for itself. A job echoes `checks: true` and gives them; a request matches a job only when both
   or neither ask. At `/slice` each member of a JSON page has its own, `next` asks for them too, and a page the time budget cuts short has a `next`;
-  a CSV or Arrow answer has no place for them and refuses the parameter (`E_PARSE_URI`). `/explain` refuses it (`E_CANON_ARG_NAME`).
+  a CSV or Arrow answer has no place for them and refuses the parameter (`E_PARSE_URI`). `/explain` refuses it as before (a cell URI `E_CANON_ARG_NAME`, a call `E_PARSE_URI`).
 - **`"checks": true` in `POST /whatif` and `POST /x/calc`**: with the overrides in place, for `cells` those of each; and for a calculation those of
   what it reads. Another value is `E_SCHEMA`.
 - **An answer with `checks` is for the reader who asked**: `private, no-store`, in no cache of the mesh. A check that the policy refuses this
@@ -17,7 +17,7 @@ Requires the unreleased datumesh-core, datumesh-store, datumesh-engine and datum
   one `not_checked`. In a what-if it is never asked: it knows nothing of the overrides.
 - **`DATUMESH_CHECKS_MAX`** (default 100,000): the most cells of a figure's way looked at; past it `checks` says `unfinished`.
 - **For a library**: the module `checks`, `Mesh::checks`, `MeshBuilder::other_meshes`, `Client::cell_with_checks`, `Client::class`,
-  `call::split_checks`, `call::with_checks`, `call::canonical_asof`.
+  `call::split_checks`, `call::with_checks`, `call::reserved_code`, `call::canonical_asof`.
 
 Nothing changes for a request that does not ask.
 

@@ -232,7 +232,8 @@ fn a_part_of(part: &Value, whole: &Value, what: &str) {
     for k in ["agreed", "explained", "not_agreed"] {
         assert!(n(part, k) <= n(whole, k), "{what}: {k}: {part} of {whole}");
     }
-    let all = |v: &Value| ["agreed", "explained", "not_agreed", "not_checked"].iter().map(|k| n(v, k)).sum::<u64>();
+    let all =
+        |v: &Value| ["agreed", "explained", "not_agreed", "not_checked"].into_iter().map(|k| n(v, k)).sum::<u64>();
     assert!(all(part) <= all(whole), "{what}: more checks than there are: {part} of {whole}");
     let word = if n(part, "not_agreed") > 0 { "not_agreed" } else { "not_checked" };
     assert_eq!(part["status"], word, "{what}: {part}");
