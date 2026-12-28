@@ -154,6 +154,13 @@ async fn a_scenario_reaches_the_rows_by_value() {
     ]);
     assert_eq!(scenario(&m, "n", D1, &added).await, "3");
     assert_eq!(scenario(&m, "total", D1, &added).await, "115");
+    // The same by two values alone: a row that is not recorded joins its lists (row 15 of 28 December 2026).
+    let given = json!([
+        {"cell": w::row("date", "d"), "value": day(D1)},
+        {"cell": w::row("amount", "d"), "value": num("100")},
+    ]);
+    assert_eq!(scenario(&m, "n", D1, &given).await, "3");
+    assert_eq!(scenario(&m, "total", D1, &given).await, "115");
     w::every_way(&m, ["2", "1", "0"], ["15", "7", "0"], "a scenario is never a fact").await;
 }
 

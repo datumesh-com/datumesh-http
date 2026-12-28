@@ -1606,16 +1606,16 @@ async fn around(State(mesh): State<Mesh>, req: Request, next: Next) -> Response 
 /// describe (SPEC 16.8): a class or an object, by class name, key encoding, object id, cell id or
 /// short id (`{id}`, percent-encoded as a path). A class's method table gives each method its
 /// `description` from the catalog entry `{class}/{method}` when that is 1 to 1,024 bytes.
-/// How many lists the figure of `POST /whatif` read that its overrides do not reach (provisional; absent when none). With
+/// How many cells the scenario of `POST /whatif` gives a value that are not recorded (provisional; absent when none). With
 /// `cells` the items name them.
-const LISTS_MISSED: &str = "datumesh-lists-missed";
+const NEW_CELLS: &str = "datumesh-new-cells";
 
 /// `POST /whatif` (spec-0.6.0, 5.9): the scenario of a cell under overrides, labelled a scenario,
 /// never a fact.
 #[utoipa::path(post, path = "/whatif",
     request_body(content = String, description = "The JSON of 5.9: `cell`, `asof`?, `overrides`, `solve`?; or `cells`, a list of at most 64, in place of `cell` (provisional, no `solve`); `checks`?, `true` (SPEC 16.10, provisional)", content_type = "application/json"),
     responses(
-        (status = 200, description = "`scenario`: `{asof, cell, overrides, type, value[, solved]}`, no receipt; with `cells`, a list of `{envelope, request, status}` in the order asked, with `lists_missed` (provisional) when a figure reads a list that the overrides do not reach", content_type = "application/json"),
+        (status = 200, description = "`scenario`: `{asof, cell, overrides, type, value[, solved]}`, no receipt; with `cells`, a list of `{envelope, request, status}` in the order asked, with `new_cells`, and `new_cells_total` past ten, (provisional) when the overrides give a value to cells that are not recorded", content_type = "application/json"),
         (status = 400, description = "`bad_request`", content_type = "application/json"),
         (status = 404, description = "`not_covered`, with `fault` when the scenario faulted or has no solution, and `stop` with `E_FORMULA_STOP` (provisional)", content_type = "application/json"),
         (status = 500, description = "`error`", content_type = "application/json"),
@@ -1653,10 +1653,10 @@ async fn whatif(State(mesh): State<Mesh>, headers: HeaderMap, req: Request) -> R
     }
     let mesh2 = mesh.clone();
     match inner.pool.clone().run(move || mesh2.whatif(&body, principal.as_ref())).await {
-        Some((r, lists_missed)) => {
+        Some((r, new_cells)) => {
             let mut response = to_response(r);
-            if lists_missed > 0 {
-                response.headers_mut().insert(LISTS_MISSED, HeaderValue::from(lists_missed));
+            if new_cells > 0 {
+                response.headers_mut().insert(NEW_CELLS, HeaderValue::from(new_cells));
             }
             response
         }

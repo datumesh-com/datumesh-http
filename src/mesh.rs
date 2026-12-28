@@ -1874,10 +1874,10 @@ impl Mesh {
     }
 
     /// `POST /whatif` (5.9): the scenario answer to the request's body (see [`crate::scenario`]).
-    /// With how many lists the figure of one `cell` read that the overrides do not reach.
+    /// With how many cells the scenario of one `cell` gives a value that are not recorded.
     pub(crate) fn whatif(&self, body: &[u8], principal: Option<&Principal>) -> (Reply, usize) {
-        let mut lists_missed = 0;
-        (self.inner.whatif(body, principal, &mut lists_missed), lists_missed)
+        let mut new_cells = 0;
+        (self.inner.whatif(body, principal, &mut new_cells), new_cells)
     }
 
     /// `POST /x/calc` (Build 2 Part 3, `calc`): see [`crate::calc`].
@@ -1982,6 +1982,8 @@ impl Mesh {
             ),
             ("host".into(), Value::String(self.inner.config.host.clone())),
             ("proto".into(), Value::String("datumesh/1".into())),
+            // Which rule its what-ifs follow (5.9, provisional): a change is in every list a changed cell belongs to.
+            ("whatif".into(), Value::String("every_list".into())),
         ])
         .to_jcs()
     }

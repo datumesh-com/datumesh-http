@@ -14,12 +14,13 @@
 //! one instant: 200 with a list, one `{"envelope", "request", "status"}` for each in the order asked, as a batch's items
 //! (5.7) with the request as it was given. One's error is its own; an error of the body or of an override refuses them all.
 //!
-//! A figure may read lists that the overrides do not reach, though a cell they change belongs there: a slice override changes
-//! the one slice it names. Said beside the envelope, whose members 5.9 fixes (provisional): with `cells` as the item's
-//! `lists_missed`, `[{"list", "not_added", "not_removed"}]`; with `cell` as the number of those lists, in a header.
+//! The scenario is the value the books would give if the change were recorded: a changed cell is seen so by every read it
+//! belongs to, and overrides that contradict each other are refused. The cells given a value that are not recorded are said
+//! beside the envelope, whose members 5.9 fixes (provisional): with `cells` in each item as `new_cells`, at most ten canonical
+//! calls, and `new_cells_total` when there are more; with `cell` as their number, in a header.
 use datumesh_core::json::{self, Value};
 use datumesh_core::{Answer, Cell, CellRef, Checks, CycleFix, ErrorCode, Fault, Scalar, Scenario, Type};
-use datumesh_engine::{EngineError, Figure, ListMissed, Overrides, ScenarioAnswer, ScenarioOverride, Solve};
+use datumesh_engine::{EngineError, Figure, Overrides, ScenarioAnswer, ScenarioOverride, Solve};
 
 use crate::apikeys::Principal;
 use crate::call::{self, Target};
@@ -28,6 +29,9 @@ use crate::mesh::Inner;
 
 /// The most cells one request may ask under one set of overrides (provisional).
 pub(crate) const MAX_CELLS: usize = 64;
+
+/// The most cells `new_cells` names.
+const MOST_NAMED: usize = 10;
 
 /// How many cells the body asks: what a mesh charges for it.
 pub(crate) fn asked(body: &[u8]) -> usize {
@@ -80,14 +84,19 @@ fn cell_value(c: &Cell) -> Value {
     c.to_value()
 }
 
-/// A list that the overrides do not reach, as an item of `cells` names it.
-fn list_missed_value(n: &ListMissed) -> Value {
-    let cells = |cells: &[Cell]| Value::Array(cells.iter().map(cell_value).collect());
-    Value::Object(vec![
-        ("list".into(), n.list.to_value()),
-        ("not_added".into(), cells(&n.not_added)),
-        ("not_removed".into(), cells(&n.not_removed)),
-    ])
+/// The members of an item of `cells` that name the cells given a value and not recorded, each with a comma before it;
+/// nothing when there is none.
+fn new_cells_members(cells: &[Cell]) -> Vec<u8> {
+    if cells.is_empty() {
+        return Vec::new();
+    }
+    let call = |c: &Cell| Value::String(call::canonical_call(&c.function_name(), &c.args));
+    let mut out = b",\"new_cells\":".to_vec();
+    out.extend_from_slice(&Value::Array(cells.iter().take(MOST_NAMED).map(call).collect()).to_jcs());
+    if cells.len() > MOST_NAMED {
+        out.extend_from_slice(format!(",\"new_cells_total\":{}", cells.len()).as_bytes());
+    }
+    out
 }
 
 /// An override of a scenario as the answer's `overrides` array lists it (5.9).
@@ -168,8 +177,8 @@ impl Inner {
     }
 
     /// `POST /whatif`: the scenario of the body's cell, or of each of its cells, under its overrides (5.9).
-    /// `lists_missed`: how many lists the figure of `cell` read that the overrides do not reach.
-    pub(crate) fn whatif(&self, body: &[u8], principal: Option<&Principal>, lists_missed: &mut usize) -> Reply {
+    /// `new_cells`: how many cells the scenario of `cell` gives a value that are not recorded.
+    pub(crate) fn whatif(&self, body: &[u8], principal: Option<&Principal>, new_cells: &mut usize) -> Reply {
         let v = match json::parse(body) {
             Ok(v) => v,
             Err(e) => return bad(e.code()),
@@ -263,7 +272,7 @@ impl Inner {
         };
         match self.engine.whatif(&target.reference, asof.as_deref(), &ov, solve.as_ref()) {
             Ok(a) => {
-                *lists_missed = a.lists_missed.len();
+                *new_cells = self.not_recorded(&a.new_cells, &a.asof, principal).len();
                 let checks = checks.then(|| self.scenario_checks(&a, principal));
                 self.scenario_reply(a, checks)
             }
@@ -328,7 +337,7 @@ impl Inner {
     }
 
     /// The scenario of each of `texts` under `ov` as of `at`: a list of `{"envelope", "request", "status"}` in order, each with
-    /// `lists_missed` when there is any, and its checks when `checks`.
+    /// `new_cells` when there is any, and its checks when `checks`.
     fn whatif_many(
         &self,
         texts: &[&str],
@@ -338,7 +347,7 @@ impl Inner {
         principal: Option<&Principal>,
     ) -> Reply {
         let mut replies: Vec<Option<Reply>> = Vec::with_capacity(texts.len());
-        let mut lists_missed: Vec<Vec<ListMissed>> = vec![Vec::new(); texts.len()];
+        let mut new_cells: Vec<Vec<u8>> = vec![Vec::new(); texts.len()];
         let (mut asked, mut places) = (Vec::new(), Vec::new());
         for (i, text) in texts.iter().enumerate() {
             replies.push(match self.whatif_cell(text, at, principal, false) {
@@ -356,10 +365,16 @@ impl Inner {
             Ok(a) => a,
             Err(e) => return self.whatif_error(e, principal),
         };
+        // One set of overrides, so the same cells for every item.
+        let new = answers
+            .iter()
+            .flatten()
+            .next()
+            .map(|a| new_cells_members(&self.not_recorded(&a.new_cells, &a.asof, principal)));
         for (i, answer) in places.into_iter().zip(answers) {
             replies[i] = Some(match answer {
-                Ok(mut a) => {
-                    lists_missed[i] = std::mem::take(&mut a.lists_missed);
+                Ok(a) => {
+                    new_cells[i] = new.clone().unwrap_or_default();
                     let checks = checks.then(|| self.scenario_checks(&a, principal));
                     self.scenario_reply(a, checks)
                 }
@@ -367,16 +382,16 @@ impl Inner {
             });
         }
         let mut out = b"[".to_vec();
-        for ((text, reply), lists) in texts.iter().zip(&replies).zip(&lists_missed) {
+        for ((text, reply), new) in texts.iter().zip(&replies).zip(&new_cells) {
             let Some(reply) = reply else { return envelope::error_reply(ErrorCode::EvalUnavailable) };
             if out.len() > 1 {
                 out.push(b',');
             }
             out.extend_from_slice(b"{\"envelope\":");
             out.extend_from_slice(&reply.body);
-            if !lists.is_empty() {
-                out.extend_from_slice(b",\"lists_missed\":");
-                out.extend_from_slice(&Value::Array(lists.iter().map(list_missed_value).collect()).to_jcs());
+            // Beside a scenario only.
+            if reply.status == 200 {
+                out.extend_from_slice(new);
             }
             out.extend_from_slice(b",\"request\":");
             out.extend_from_slice(&Value::String(text.to_string()).to_jcs());
@@ -384,6 +399,19 @@ impl Inner {
         }
         out.push(b']');
         Reply::json(200, out, Cache::NoStore)
+    }
+
+    /// Of the cells `given` a value in a scenario as of `asof` that this store has none for, those that are not recorded: one of
+    /// another mesh may be recorded there and not yet held here, so that mesh is asked, and one it does not tell is left out.
+    /// So is one of a function that `principal` may not read, as its checks are (16.10).
+    fn not_recorded(&self, given: &[Cell], asof: &str, principal: Option<&Principal>) -> Vec<Cell> {
+        let told = |c: &&Cell| !self.refuses(&c.function_name(), principal);
+        let new = |c: &&Cell| {
+            !self.foreign.is_foreign(&c.function_name())
+                || (self.foreign.prepare(c, true, Some(asof)).is_ok()
+                    && matches!(self.store.stored_asof(&c.id(), asof), Ok(v) if v.as_ref().is_none_or(|v| v.withdrawn)))
+        };
+        given.iter().filter(told).filter(new).cloned().collect()
     }
 
     /// What the checks on the way of a scenario's figure say, with its overrides in place (16.10).

@@ -82,10 +82,17 @@ Requires the unreleased datumesh-core, datumesh-store, datumesh-engine and datum
 - **`POST /whatif` takes `cells`** (provisional, SPEC 5.9), a list of at most 64 cells in place of `cell`, and answers each under the
   same overrides and as of one instant: a list of `{envelope, request, status}` in the order asked. What they share is evaluated
   once. Each has its own error, its own fuel and its own cost in the rate limit. An empty list is refused (`E_SCHEMA`). A body with `cell` is answered as before.
-- **`POST /whatif` says which lists its overrides do not reach** (provisional). A slice override changes the one slice it names: a figure that
-  reads another list, to which an added or changed cell belongs too, came out without it and without a word. With `cells` the item now
-  has `lists_missed`, `[{list, not_added, not_removed}]`, beside its envelope; with `cell` the response has the header
-  `datumesh-lists-missed` with their number. No value and no envelope changes. Absent when there is nothing to say.
+- **A what-if reaches every list** (SPEC 5.9, by the next datumesh-engine): its answer is the one the books would give if the change were
+  recorded. **Answers of released versions change:** a row added or removed under one slice is so in every list it belongs to; a removed
+  row read alone is `not_covered`, as is a figure that needs it; the recorded rows that `members` leaves out are gone everywhere; a value for
+  a cell that is not recorded puts it in its lists, also the `vary` of `solve`. Overrides that contradict each other are refused: two
+  different values for one cell `E_CANON_ARG_DUPLICATE`, a value and a removal (or a `members` list that leaves the cell out)
+  `E_SLICE_MEMBER`; the same value under two lists, or by a value override and under a list, counts once; two value overrides of one cell stay refused. With `cells` the refusal is of the whole.
+- **The cells given a value that are not recorded are named** (provisional): with `cells` in each item beside a scenario as `new_cells`,
+  at most ten canonical calls, with `new_cells_total` when there are more; with `cell` the response has the header `datumesh-new-cells`
+  with their number. No envelope changes. Absent when there is none. A cell of another mesh is asked of it first.
+  One of a function that the asker may not read is neither named nor counted.
+- **The mesh document says which rule its what-ifs follow** (provisional, SPEC 9.6): the member `"whatif": "every_list"`.
 
 ## Unreleased: a declaration can be closed
 
