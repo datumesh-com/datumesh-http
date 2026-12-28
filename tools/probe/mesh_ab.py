@@ -83,7 +83,19 @@ def many(ans):
                 code, body = get(c, p); ok(code, body, p)
     ts = [threading.Thread(target=w, args=(n,)) for n in range(6)]
     [t.start() for t in ts]; [t.join() for t in ts]
-PHASES = [("a cold figures", cold), ("b hot cells", hot), ("c slice pages", slices), ("d batches", batch), ("e six connections", many)]
+ALL = [(__import__("datetime").date(2025, 1, 1) + __import__("datetime").timedelta(i)).isoformat() for i in range(729)]
+def longer(ans):
+    # a longer load, four connections: forty different cold figures and twelve hundred single balances of different days (memory after)
+    def w(n):
+        c = conn()
+        for i in range(10):
+            a = ALL[(n * 10 + i) * 13 % 640]; b = ALL[((n * 10 + i) * 13 % 640) + 60]
+            p = f"/cell/{HOST}/acc/lowest?account=1210&from={a}&to={b}"; code, body = get(c, p); ok(code, body, p)
+        for i in range(300):
+            p = f"/cell/{HOST}/acc/bal?account={'1200' if i % 2 else '1210'}&as_at={ALL[(n * 300 + i) % 729]}"; code, body = get(c, p); ok(code, body, p)
+    ts = [threading.Thread(target=w, args=(n,)) for n in range(4)]
+    [t.start() for t in ts]; [t.join() for t in ts]
+PHASES = [("a cold figures", cold), ("b hot cells", hot), ("c slice pages", slices), ("d batches", batch), ("e six connections", many), ("f longer load", longer)]
 def cpu(pid):
     f = open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split(); return (int(f[11]) + int(f[12])) / TICK
 def mem(pid):
