@@ -13,7 +13,8 @@ Requires the unreleased datumesh-core, datumesh-store, datumesh-engine and datum
   what it reads. Another value is `E_SCHEMA`.
 - **An answer with `checks` is for the reader who asked**: `private, no-store`, in no cache of the mesh. A check that the policy refuses this
   reader counts as `not_checked` and is not named. A finished job gives another reader the figure without them.
-- **Another mesh's cells** are asked for there, once each, when its class has a check for them. When it does not say, its function counts as
+- **Another mesh's cell** is asked for there, once, when a check of it or of anything below it there is or may be; what lies below it is that
+  mesh's to say. When it does not say, its function counts as
   one `not_checked`. In a what-if it is never asked: it knows nothing of the overrides.
 - **`DATUMESH_CHECKS_MAX`** (default 100,000): the most cells of a figure's way looked at; past it `checks` says `unfinished`.
 - **For a library**: the module `checks`, `Mesh::checks`, `MeshBuilder::other_meshes`, `Client::cell_with_checks`, `Client::class`,

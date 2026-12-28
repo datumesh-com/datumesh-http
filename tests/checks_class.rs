@@ -123,10 +123,10 @@ fn what_the_text_refuses_is_refused_with_its_code_and_nothing_is_written() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn describe_shows_the_checks_of_a_class_and_of_one_built_on_it() {
     let m = w::world("cc-describe").await;
-    for (class, want) in [
-        ("ledger", Some(w::ledger_checks())),
-        ("tax_ledger", Some(w::ledger_checks())),
-        ("vat", Some(json!({"box": ["as_filed"], "filed": ["as_filed"]}))),
+    for (class, recorded, want) in [
+        ("ledger", "row", Some(w::ledger_checks())),
+        ("tax_ledger", "row", Some(w::ledger_checks())),
+        ("vat", "sale", Some(json!({"box": ["as_filed"], "filed": ["as_filed"]}))),
     ] {
         let v = m.get(&format!("/describe/{}", call_path(&at(class)))).await;
         assert_eq!(v["kind"], "class", "{v}");
@@ -134,7 +134,7 @@ async fn describe_shows_the_checks_of_a_class_and_of_one_built_on_it() {
         // The hash is that of the descriptor shown.
         let shown = ClassDescriptor::from_json(&serde_json::to_vec(&v["descriptor"]).unwrap()).unwrap();
         assert_eq!(v["class_hash"], shown.hash().as_str(), "{class}");
-        assert!(v["methods"]["row"].is_object(), "{class}: the methods as ever: {v}");
+        assert!(v["methods"][recorded].is_object(), "{class}: the methods as ever: {v}");
         assert!(v["methods"].as_object().unwrap().values().all(|x| x.get("checked_by").is_none()), "{class}: {v}");
     }
     let bare = w::serve_with(w::books("cc-describe-bare", false), None, |_| {}).await;

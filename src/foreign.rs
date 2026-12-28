@@ -1010,6 +1010,11 @@ impl OtherMeshes for Foreign {
         class_of(fn_name).is_some_and(|(class, _)| !matches!(self.store.resolve_class_binding(class, at), Ok(Some(_))))
     }
 
+    fn theirs(&self, fn_name: &str) -> bool {
+        // One that may not be asked, and of which something is known here, is looked at here.
+        self.is_foreign(fn_name)
+    }
+
     fn checks(&self, cell: &Cell, asof: Option<&str>) -> Result<Checks, Unsaid> {
         if !self.is_foreign(&cell.function_name()) {
             return Err(Unsaid::Mesh);

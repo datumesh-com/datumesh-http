@@ -7,8 +7,9 @@
 //! made for another reader is answered without them.
 //!
 //! **Another mesh.** Its class says whether a function has a check (its bindings, 9.7, and its description, 16.8; kept
-//! for as long as a binding is). Where it has none, nothing is asked. Else each cell is asked for there once, with
-//! `dm_checks=1`, and what that mesh says is added. It is asked as anybody: what it says, it would say to every reader. When
+//! for as long as a binding is). Where neither it nor
+//! anything below it can have one, nothing is asked. Else the topmost cell of that mesh on the way is asked for there, once,
+//! with `dm_checks=1`, and what that mesh says is added: what lies below it is that mesh's to say. It is asked as anybody: what it says, it would say to every reader. When
 //! it does not say (an earlier revision, not reached, still working it out), its function counts as one `not_checked`.
 //! No evaluation of this mesh waits meanwhile.
 
@@ -57,6 +58,10 @@ pub trait OtherMeshes: Send + Sync {
     /// not when that mesh's class, as bound at that instant, is known to have no check for it, whatever it has now. Asked
     /// once for each function and instant of a question: a figure may read a cell as of an earlier one.
     fn says(&self, fn_name: &str, asof: Option<&str>) -> bool;
+
+    /// Whether the cells of `fn_name` are another mesh's, which is asked for one of them when a check is or may be below it:
+    /// what lies there is that mesh's to say.
+    fn theirs(&self, fn_name: &str) -> bool;
 
     /// What that mesh says of `cell` as of `asof` (now when none). Asked at most once for each cell of a question.
     fn checks(&self, cell: &Cell, asof: Option<&str>) -> Result<Checks, Unsaid>;
@@ -211,6 +216,10 @@ impl Question<'_> {
 impl Elsewhere for Question<'_> {
     fn says(&self, fn_name: &str, _fn_hash: &str, at: &str) -> bool {
         self.others.says(fn_name, self.instant(at))
+    }
+
+    fn theirs(&self, fn_name: &str) -> bool {
+        self.others.theirs(fn_name)
     }
 
     fn checks(&self, cell: &Cell, asof: &str) -> Option<Checks> {

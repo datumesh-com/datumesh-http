@@ -244,11 +244,12 @@ async fn a_calculation_has_the_checks_of_what_it_reads() {
         ("1 + 1".to_string(), "2", said([0; 4], &[])),
     ];
     for (formula, value, want) in &cases {
+        // The plain one first: a check that reads a figure keeps its receipt, as any question does, and a lineage names what is kept.
+        let plain = calc(&m, &json!({ "formula": formula })).await;
         let asked = calc(&m, &json!({"formula": formula, "checks": true})).await;
         assert_eq!(asked.status, 200, "{formula}: {}", w::text(&asked));
         assert_eq!(of_calc(&asked, "value"), Some(&json!(value)), "{formula}: {}", w::text(&asked));
         assert_eq!(of_calc(&asked, "checks"), Some(want), "{formula}: {}", w::text(&asked));
-        let plain = calc(&m, &json!({ "formula": formula })).await;
         assert_eq!(of_calc(&plain, "checks"), None, "{formula}: {}", w::text(&plain));
         let mut rest = asked.json.clone();
         rest.as_object_mut().unwrap().remove("checks");

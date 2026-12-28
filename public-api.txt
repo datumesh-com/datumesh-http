@@ -194,10 +194,12 @@ pub trait datumesh_http::checks::OtherMeshes: core::marker::Send + core::marker:
 pub fn datumesh_http::checks::OtherMeshes::any(&self) -> bool
 pub fn datumesh_http::checks::OtherMeshes::checks(&self, &datumesh_core::model::Cell, core::option::Option<&str>) -> core::result::Result<datumesh_core::checks::Checks, datumesh_http::checks::Unsaid>
 pub fn datumesh_http::checks::OtherMeshes::says(&self, &str, core::option::Option<&str>) -> bool
+pub fn datumesh_http::checks::OtherMeshes::theirs(&self, &str) -> bool
 impl datumesh_http::checks::OtherMeshes for datumesh_http::foreign::Foreign
 pub fn datumesh_http::foreign::Foreign::any(&self) -> bool
 pub fn datumesh_http::foreign::Foreign::checks(&self, &datumesh_core::model::Cell, core::option::Option<&str>) -> core::result::Result<datumesh_core::checks::Checks, datumesh_http::checks::Unsaid>
 pub fn datumesh_http::foreign::Foreign::says(&self, &str, core::option::Option<&str>) -> bool
+pub fn datumesh_http::foreign::Foreign::theirs(&self, &str) -> bool
 pub fn datumesh_http::checks::class_of(&str) -> core::option::Option<(&str, &str)>
 pub mod datumesh_http::client
 pub struct datumesh_http::client::Client
@@ -668,6 +670,7 @@ impl datumesh_http::checks::OtherMeshes for datumesh_http::foreign::Foreign
 pub fn datumesh_http::foreign::Foreign::any(&self) -> bool
 pub fn datumesh_http::foreign::Foreign::checks(&self, &datumesh_core::model::Cell, core::option::Option<&str>) -> core::result::Result<datumesh_core::checks::Checks, datumesh_http::checks::Unsaid>
 pub fn datumesh_http::foreign::Foreign::says(&self, &str, core::option::Option<&str>) -> bool
+pub fn datumesh_http::foreign::Foreign::theirs(&self, &str) -> bool
 pub struct datumesh_http::foreign::KeyCache
 impl datumesh_http::foreign::KeyCache
 pub fn datumesh_http::foreign::KeyCache::get(&self, &str) -> core::option::Option<(datumesh_core::keys::KeyDoc, alloc::vec::Vec<u8>, std::time::Instant)>

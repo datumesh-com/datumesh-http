@@ -267,7 +267,6 @@ async fn another_value_another_place_or_twice_is_refused_as_any_reserved_name_is
         v.push("&dm_checks=1&dm_checks=0".into());
         v.push(format!("&dm_checks=1&asof={passed}"));
         v.push(format!("&dm_checks=1&fn_hash={hash}"));
-        v.push(format!("&fn_hash={hash}&dm_checks=1&asof={passed}"));
         v
     };
     let mut paths: Vec<String> =
@@ -275,11 +274,19 @@ async fn another_value_another_place_or_twice_is_refused_as_any_reserved_name_is
     paths.extend(ends(&slice_hash).iter().map(|e| format!("{}{e}", w::slice("ledger/movement", "account=1200&day=*"))));
     paths.push(w::cell("ledger/balance", "dm_checks=1&account=1200"));
     paths.push(w::cell("ledger/movement", &format!("account=1200&dm_checks=1&day={D3}")));
-    for path in &paths {
+    let mut cases: Vec<(String, &str)> = paths.into_iter().map(|p| (p, "E_CANON_ARG_NAME")).collect();
+    // Between the pin and the instant: the pin is no more the last but one, and stands before a name (5.4, step 3), whatever the name is.
+    for (base, hash) in [
+        (w::cell("ledger/balance", "account=1200"), &hash),
+        (w::slice("ledger/movement", "account=1200&day=*"), &slice_hash),
+    ] {
+        cases.push((format!("{base}&fn_hash={hash}&dm_checks=1&asof={passed}"), "E_CANON_ARG_ORDER"));
+    }
+    for (path, code) in &cases {
         let r = m.get_any(path).await;
         let other = m.get_any(&path.replace("dm_checks", "dm_others")).await;
         assert_eq!((r.status, r.json["outcome"].as_str()), (400, Some("bad_request")), "{path}: {}", w::text(&r));
-        assert_eq!(r.json["error"], "E_CANON_ARG_NAME", "{path}: {}", w::text(&r));
+        assert_eq!(r.json["error"], *code, "{path}: {}", w::text(&r));
         assert_eq!(r.json, other.json, "{path}: as any dm_ name");
     }
     // After a call, and what is no parameter of any request.
