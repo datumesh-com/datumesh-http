@@ -179,6 +179,40 @@ impl Inner {
     /// `POST /whatif`: the scenario of the body's cell, or of each of its cells, under its overrides (5.9).
     /// `new_cells`: how many cells the scenario of `cell` gives a value that are not recorded.
     pub(crate) fn whatif(&self, body: &[u8], principal: Option<&Principal>, new_cells: &mut usize) -> Reply {
+        let current = json::parse(body).is_ok_and(|v| v.get("asof").is_none());
+        self.whole(&self.now(), current, |now, _| {
+            *new_cells = 0;
+            self.whatif_as_of(body, now, principal, new_cells)
+        })
+    }
+
+    /// Before the scenario of `target` as of `at`, for a question that names no asof (`current`): the other meshes' cells below
+    /// its held figure are looked at again when their time has passed, as `/cell` does; or the refusal.
+    fn looked_again(
+        &self,
+        target: &Target,
+        at: &str,
+        current: bool,
+        principal: Option<&Principal>,
+    ) -> Result<(), Reply> {
+        if !current || !self.foreign.any_cells() {
+            return Ok(());
+        }
+        let stored = target.bound.descriptor.lang == "stored";
+        let looked = self.foreign.prepare(&target.cell, stored, None).and_then(|()| {
+            match self.store.computed_asof(target.cell_id(), at) {
+                Ok(Some(v)) => self.foreign.refresh_deps_counted(&v.receipt_hash, at, false, Some(&self.metrics)),
+                _ => Ok(false),
+            }
+        });
+        for id in self.foreign.take_invalidated() {
+            self.version_added(&id);
+        }
+        looked.map(|_| ()).map_err(|e| self.foreign_reply(&e, principal))
+    }
+
+    /// [`Inner::whatif`], as of `now` when the body names no asof.
+    fn whatif_as_of(&self, body: &[u8], now: &str, principal: Option<&Principal>, new_cells: &mut usize) -> Reply {
         let v = match json::parse(body) {
             Ok(v) => v,
             Err(e) => return bad(e.code()),
@@ -230,11 +264,11 @@ impl Inner {
                 return bad(e.code());
             }
         }
-        let now = self.now();
-        let at = asof.clone().unwrap_or_else(|| now.clone());
+        let current = asof.is_none();
+        let at = asof.unwrap_or_else(|| now.to_string());
         if let Some(texts) = many {
             return match self.overrides_of(overrides, &at, principal) {
-                Ok(ov) => self.whatif_many(&texts, &at, &ov, checks, principal),
+                Ok(ov) => self.whatif_many(&texts, &at, current, &ov, checks, principal),
                 Err(r) => r,
             };
         }
@@ -270,7 +304,16 @@ impl Inner {
                 Some(Solve::new(vary, target_ref, equals, lo, hi))
             }
         };
-        match self.engine.whatif(&target.reference, asof.as_deref(), &ov, solve.as_ref()) {
+        if let Err(r) = self.looked_again(&target, &at, current && target.asof().is_none(), principal) {
+            return r;
+        }
+        // An asof of the cell's own reference stands before the body's now.
+        let at = target.reference.asof.as_deref().filter(|_| current).unwrap_or(&at);
+        let answer = self.engine.whatif(&target.reference, Some(at), &ov, solve.as_ref());
+        self.foreign.look_ahead(|ahead| {
+            drop(self.engine.whatif(&target.reference, Some(ahead), &ov, solve.as_ref()));
+        });
+        match answer {
             Ok(a) => {
                 *new_cells = self.not_recorded(&a.new_cells, &a.asof, principal).len();
                 let checks = checks.then(|| self.scenario_checks(&a, principal));
@@ -342,6 +385,7 @@ impl Inner {
         &self,
         texts: &[&str],
         at: &str,
+        current: bool,
         ov: &Overrides,
         checks: bool,
         principal: Option<&Principal>,
@@ -353,15 +397,20 @@ impl Inner {
             replies.push(match self.whatif_cell(text, at, principal, false) {
                 // The asof is the body's: one for all.
                 Ok(t) if t.reference.asof.is_some() => Some(bad(ErrorCode::Schema)),
-                Ok(t) => {
-                    asked.push(t.reference.clone());
-                    places.push(i);
-                    None
-                }
+                Ok(t) => match self.looked_again(&t, at, current, principal) {
+                    Ok(()) => {
+                        asked.push(t.reference.clone());
+                        places.push(i);
+                        None
+                    }
+                    Err(r) => Some(r),
+                },
                 Err(r) => Some(r),
             });
         }
-        let answers = match self.engine.whatif_many(&asked, Some(at), ov) {
+        let answers = self.engine.whatif_many(&asked, Some(at), ov);
+        self.foreign.look_ahead(|ahead| drop(self.engine.whatif_many(&asked, Some(ahead), ov)));
+        let answers = match answers {
             Ok(a) => a,
             Err(e) => return self.whatif_error(e, principal),
         };
@@ -461,6 +510,9 @@ impl Inner {
             },
             EngineError::Cycle { path } => self.cycle_reply(&path, None, None),
             other => {
+                if let Some(e) = crate::mesh::foreign_failure(&other) {
+                    return self.foreign_reply(&e, principal);
+                }
                 let (request, code) = crate::mesh::engine_code(&other);
                 if request {
                     bad(code)

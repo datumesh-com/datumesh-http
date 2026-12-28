@@ -35,6 +35,13 @@
 //! A mesh started again over its store has none of its confirmations in memory: a cell then counts as confirmed when the store
 //! recorded its latest version, which is not later than it was. A confirmation that found nothing new is recorded nowhere.
 //!
+//! # The instant of a question that fetches
+//!
+//! A question that names no asof is answered as of its arrival (guard patch, G10). One instant for all its reads, and one the
+//! clock read before the store's barrier, so that no version recorded at or before it is missed. But what the question itself
+//! fetches is recorded after it. So [`Foreign::whole`] asks the whole question again as of the clock's now, when a version it had
+//! to look at came in since; the rest of the rule stands, for the new instant is read before the barrier too.
+//!
 //! Answers for asofs at or before the last confirmation never change; answers about "now"
 //! are confirmed again after [`Ttls::current`](crate::config::Ttls) (bindings after
 //! `Ttls::binding`). The memo is kept honest by [`Foreign::take_invalidated`]: every cell
@@ -195,6 +202,25 @@ struct Confirmed {
     at: Instant,
     /// The mesh's clock reading then: answers as of it or earlier never change.
     instant: String,
+    /// The clock's reading once the last versions that came in from there were recorded, if any did.
+    came: Option<String>,
+}
+
+/// The most times one question is asked. Each time brings at least one cell it had not had before.
+const ROUNDS: usize = 100;
+
+/// How far after a question's instant [`Foreign::look_ahead`] looks, in microseconds: past all that is being recorded.
+const AHEAD: i64 = 3_600_000_000;
+
+/// The question being answered on this thread, when it names no asof.
+struct Asked {
+    /// The instant it is answered as of.
+    at: String,
+    /// The foreign cells it met whose versions came in after that instant or an earlier one of its.
+    brought: HashSet<String>,
+    /// Whether one was met for the first time this time, and whether one was not held at all before.
+    again: bool,
+    new: bool,
 }
 
 /// The foreign stored cells an answer rests on, as [`Foreign::foreign_deps`] found them, and what says that they are
@@ -223,6 +249,28 @@ thread_local! {
 }
 
 thread_local! {
+    /// See [`Asked`]: an evaluation runs on the thread of its question.
+    static ASKED: RefCell<Option<Asked>> = const { RefCell::new(None) };
+}
+
+/// Notes that versions of the foreign cell `id` came in by `came`; `new`: none was held before.
+fn note_came(id: &str, came: &str, new: bool) {
+    ASKED.with(|a| {
+        if let Some(asked) = a.borrow_mut().as_mut().filter(|asked| came > asked.at.as_str()) {
+            if asked.brought.insert(id.to_string()) {
+                asked.again = true;
+                asked.new |= new;
+            }
+        }
+    });
+}
+
+/// Whether the question on this thread is to be asked again as a whole: its answer as of this instant is not given.
+pub(crate) fn asks_again() -> bool {
+    ASKED.with(|a| a.borrow().as_ref().is_some_and(|asked| asked.again))
+}
+
+thread_local! {
     /// What the other mesh said, when [`Foreign::ensure_cell`] last failed on this thread because its cell stopped (SPEC 9.6,
     /// 15.12): a stop is an answer, and [`ForeignError`] has no member for it.
     static STOPPED: RefCell<Option<Stopped>> = const { RefCell::new(None) };
@@ -231,6 +279,11 @@ thread_local! {
 /// The stop another mesh answered, if the failure at hand on this thread was one (taken: given once).
 pub(crate) fn take_stopped() -> Option<Stopped> {
     STOPPED.with(|s| s.borrow_mut().take())
+}
+
+/// The refusal of a list of another mesh's recorded function: which cells it has is known to that mesh alone.
+pub(crate) fn list_refused(fn_name: &str) -> ForeignError {
+    ForeignError::unavailable(format!("{fn_name}: slices of foreign stored functions are not read in 0.1.0"))
 }
 
 /// Notes a failure of a foreign read ([`FAILED`]) and gives it as an evaluation error.
@@ -397,6 +450,59 @@ impl Foreign {
         self.any.load(std::sync::atomic::Ordering::Acquire)
     }
 
+    /// Answers a question that arrived at `arrival`, as a whole and as of one instant: `ask` is given the instant, and whether the
+    /// question was asked before. One that names no asof (`current`) is asked again as of the clock's now when a version of a
+    /// foreign cell it met came in after its instant: fetched for it, or for another question meanwhile. Else it is asked once.
+    ///
+    /// A cell counts once for a question. So it ends when the other mesh changes all the time: the answer is then as of the last
+    /// instant asked, with what had come in by then. `None` when [`ROUNDS`] did not suffice.
+    pub(crate) fn whole<T>(&self, arrival: &str, current: bool, mut ask: impl FnMut(&str, bool) -> T) -> Option<T> {
+        if !current || !self.enabled {
+            ASKED.with(|a| *a.borrow_mut() = None);
+            return Some(ask(arrival, false));
+        }
+        let mut at = arrival.to_string();
+        let mut brought = HashSet::new();
+        for round in 0..ROUNDS {
+            let asked = Asked { at: at.clone(), brought, again: false, new: false };
+            ASKED.with(|a| *a.borrow_mut() = Some(asked));
+            let answer = ask(&at, round > 0);
+            let Some(asked) = ASKED.with(|a| a.borrow_mut().take()).filter(|asked| asked.again) else {
+                return Some(answer);
+            };
+            let now = self.clock.now();
+            if now <= at {
+                return Some(answer);
+            }
+            at = now;
+            brought = asked.brought;
+        }
+        None
+    }
+
+    /// When the question on this thread met a cell that was not held at all, its evaluation ended there, before it came to those
+    /// after it: `look` evaluates once more as of an instant after all that comes in, and stores nothing, so that they are
+    /// fetched together and not one each time the question is asked.
+    pub(crate) fn look_ahead(&self, look: impl FnOnce(&str)) {
+        let at = ASKED.with(|a| {
+            a.borrow_mut().as_mut().and_then(|asked| std::mem::take(&mut asked.new).then(|| asked.at.clone()))
+        });
+        let ahead = at.and_then(|at| datumesh_formula::calendar::parse_instant(&at)).map(|us| us + AHEAD);
+        if let Some(ahead) = ahead.and_then(datumesh_formula::calendar::instant_text) {
+            look(&ahead);
+            // What it met is met again by the question itself.
+            take_stopped();
+        }
+    }
+
+    /// Brings the bindings of a foreign `name` that is held here up to date. When its mesh cannot be reached the binding held
+    /// stands, as for a cell asked by its name.
+    pub(crate) fn renew_name(&self, name: &str) {
+        if self.is_foreign(name) && matches!(self.store.resolve_binding(name, END), Ok(Some(_))) {
+            let _ = self.ensure_name(name);
+        }
+    }
+
     /// The last confirmation of the foreign cell `id`: whether it is within the TTL, and the instant up to which its answers
     /// never change; `None` when the cell was never had from its mesh.
     ///
@@ -404,6 +510,9 @@ impl Foreign {
     /// put back by the time a request may take, for the version was asked for before it was recorded.
     fn confirmed(&self, id: &str) -> Option<(bool, String)> {
         if let Some(c) = self.cells.lock().unwrap_or_else(|p| p.into_inner()).get(id) {
+            if let Some(came) = &c.came {
+                note_came(id, came, false);
+            }
             return Some((c.at.elapsed() < self.ttl_current, c.instant.clone()));
         }
         if !self.any_cells() {
@@ -411,6 +520,10 @@ impl Foreign {
         }
         let recorded = self.store.latest(id).ok()??.recorded;
         let ago = since(&recorded, &self.clock.now())?;
+        if ago >= 0 {
+            // Another mesh over the same store may have fetched it meanwhile.
+            note_came(id, &recorded, false);
+        }
         let fresh = u128::try_from(ago).is_ok_and(|ago| ago < self.ttl_current.as_micros());
         let took = i64::try_from(self.budget.as_micros()).ok()?;
         let asked = datumesh_formula::calendar::parse_instant(&recorded)? - took;
@@ -515,7 +628,7 @@ impl Foreign {
         self.names
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .insert(name.to_string(), Confirmed { at: Instant::now(), instant: now });
+            .insert(name.to_string(), Confirmed { at: Instant::now(), instant: now, came: None });
         Ok(())
     }
 
@@ -709,7 +822,14 @@ impl Foreign {
             self.invalidated.lock().unwrap_or_else(|p| p.into_inner()).push(id.clone());
             self.dirty.store(true, std::sync::atomic::Ordering::Release);
         }
-        self.cells.lock().unwrap_or_else(|p| p.into_inner()).insert(id, Confirmed { at: Instant::now(), instant: now });
+        let came = added.then(|| self.clock.now());
+        if let Some(came) = &came {
+            note_came(&id, came, local.is_none());
+        }
+        let mut cells = self.cells.lock().unwrap_or_else(|p| p.into_inner());
+        let came = came.or_else(|| cells.get(&id).and_then(|c| c.came.clone()));
+        cells.insert(id, Confirmed { at: Instant::now(), instant: now, came });
+        drop(cells);
         self.any.store(true, std::sync::atomic::Ordering::Release);
         Ok(added)
     }
@@ -1194,10 +1314,7 @@ impl Through<'_> {
         }
         self.foreign.ensure_name(fn_name).map_err(noted)?;
         match self.inner.binding_peek(fn_name, None)? {
-            Some(b) if b.descriptor.lang == "stored" => Err(ForeignError::unavailable(format!(
-                "{fn_name}: slices of foreign stored functions are not read in 0.1.0"
-            ))
-            .eval()),
+            Some(b) if b.descriptor.lang == "stored" => Err(list_refused(fn_name).eval()),
             _ => Ok(()),
         }
     }

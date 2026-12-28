@@ -1098,6 +1098,17 @@ pub(crate) fn engine_code(e: &EngineError) -> (bool, ErrorCode) {
     }
 }
 
+/// The failure of a cross-mesh fetch inside an evaluation that got no response (ForeignError::eval), if `e` is one.
+pub(crate) fn foreign_failure(e: &EngineError) -> Option<ForeignError> {
+    let code = engine_code(e).1;
+    let detail = match e {
+        _ if code != ErrorCode::ForeignUnavailable => return None,
+        EngineError::Invalid(c) => c.detail().strip_prefix("cross-mesh: ").unwrap_or(c.detail()).to_string(),
+        other => other.to_string(),
+    };
+    Some(ForeignError { code, detail })
+}
+
 impl Inner {
     /// Who is asked for other meshes' checks (16.10): nobody when the mesh reads no other mesh.
     pub(crate) fn other_meshes(&self) -> Option<&dyn OtherMeshes> {
@@ -1373,6 +1384,41 @@ impl Inner {
         on_target: &mut dyn FnMut(&Target),
         link: bool,
     ) -> Reply {
+        let current = call::is_current(rest.split_once('?').map(|(_, q)| q));
+        self.whole(now, current, |now, again| self.answer_once(rest, principal, bindings, now, on_target, link, again))
+    }
+
+    /// [`Foreign::whole`]: a question that could not be ended is an error that may pass, with what it fetched kept.
+    pub(crate) fn whole<T: From<Reply>>(&self, now: &str, current: bool, ask: impl FnMut(&str, bool) -> T) -> T {
+        let answer = self.foreign.whole(now, current, ask);
+        answer.unwrap_or_else(|| envelope::error_reply(ErrorCode::InputUnavailable).into())
+    }
+
+    /// The reply of an answer without a receipt that needs another mesh's cell and cannot have it.
+    pub(crate) fn foreign_reply(&self, e: &ForeignError, principal: Option<&Principal>) -> Reply {
+        let a = match (crate::foreign::take_stopped(), e.foreign_detail()) {
+            (Some(said), _) => Ok(datumesh_core::Answer::stopped(self.told_to(said, principal).0)),
+            (None, Some(d)) => Ok(datumesh_core::Answer::foreign_unavailable(d)),
+            (None, None) if e.code == crate::foreign::NAMESPACE_SUSPENDED => {
+                datumesh_core::Answer::not_covered().with_error(e.code)
+            }
+            (None, None) => return envelope::error_reply(e.code),
+        };
+        a.map_or_else(|_| envelope::error_reply(e.code), |a| envelope::answer_reply(&a, Cache::NoStore))
+    }
+
+    /// [`Inner::answer_with`] as of `now`; `again`: the question was asked before, as of an earlier instant.
+    #[allow(clippy::too_many_arguments)]
+    fn answer_once(
+        &self,
+        rest: &str,
+        principal: Option<&Principal>,
+        bindings: &dyn Bindings,
+        now: &str,
+        on_target: &mut dyn FnMut(&Target),
+        link: bool,
+        again: bool,
+    ) -> Reply {
         // A listed name is refused as a read is (CONTRACT-http-listing L6, B1): in a batch too, and through an alias.
         let alias = |a: &str| bindings.alias(a);
         let asked = rest;
@@ -1405,7 +1451,8 @@ impl Inner {
         let (refused, private) = self.policy(&target, principal);
         let reply = match refused {
             Some(r) => r,
-            None => match self.reused(&target, principal) {
+            // Asked again, the running job of this request may be this very question.
+            None => match (!again).then(|| self.reused(&target, principal)).flatten() {
                 Some(r) => return self.kept_for(r, principal),
                 None => {
                     let reply = self.answer_target(&target, now, principal, private, link);
@@ -1480,11 +1527,15 @@ impl Inner {
                 Some(t) => self.engine.get_cell(&target.cell, Some(t)),
                 None => self.engine.get_cell_current(&target.cell, now),
             };
+            if !stored {
+                self.foreign.look_ahead(|ahead| drop(self.engine.get_cell(&target.cell, Some(ahead))));
+            }
             let inval = self.foreign.take_invalidated();
             for id in &inval {
                 self.version_added(id);
             }
-            if !inval.is_empty() && attempt < 2 {
+            // As of this instant nothing more is seen when the whole question is asked again.
+            if !inval.is_empty() && attempt < 2 && !crate::foreign::asks_again() {
                 attempt += 1;
                 continue;
             }
@@ -1523,8 +1574,10 @@ impl Inner {
                                 for id in self.foreign.take_invalidated() {
                                     self.version_added(&id);
                                 }
-                                attempt += 1;
-                                continue;
+                                if !crate::foreign::asks_again() {
+                                    attempt += 1;
+                                    continue;
+                                }
                             }
                             Ok(false) => {}
                             Err(e) => return self.unavailable(target, e, principal),
@@ -1606,15 +1659,8 @@ impl Inner {
                 Err(e) => {
                     let (bad, code) = engine_code(&e);
                     tracing::info!(target: "datumesh_http", error = %e, code = code.as_str(), "engine");
-                    if code == ErrorCode::ForeignUnavailable {
-                        // A cross-mesh fetch inside the evaluation got no response (ForeignError::eval).
-                        let detail = match &e {
-                            EngineError::Invalid(c) => {
-                                c.detail().strip_prefix("cross-mesh: ").unwrap_or(c.detail()).to_string()
-                            }
-                            other => other.to_string(),
-                        };
-                        return self.unavailable(target, ForeignError { code, detail }, principal);
+                    if let Some(e) = foreign_failure(&e) {
+                        return self.unavailable(target, e, principal);
                     }
                     if bad {
                         envelope::bad_request_reply(code)

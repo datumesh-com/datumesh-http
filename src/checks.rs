@@ -281,7 +281,7 @@ impl Inner {
             for id in &added {
                 self.version_added(id);
             }
-            if !added.is_empty() && !scenario && attempt < 2 {
+            if !added.is_empty() && !scenario && attempt < 2 && !crate::foreign::asks_again() {
                 attempt += 1;
                 continue;
             }

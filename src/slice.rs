@@ -356,6 +356,12 @@ impl Inner {
     /// `dm_checks=1` (16.10) each member of a JSON page has its own `checks`, as `principal` may have them; a CSV or an Arrow
     /// row has no place for them, so there the parameter is refused.
     pub(crate) fn slice(&self, rest: &str, now: &str, form: Form, principal: Option<&Principal>) -> SliceReply {
+        let current = crate::call::is_current(rest.split_once('?').map(|(_, q)| q));
+        self.whole(now, current, |now, _| self.slice_as_of(rest, now, form, principal))
+    }
+
+    /// [`Inner::slice`] as of `now`, when the request names no asof: the whole page as of one instant.
+    fn slice_as_of(&self, rest: &str, now: &str, form: Form, principal: Option<&Principal>) -> SliceReply {
         // The store's barrier first (second review B2): a slice's answer is immutable, so it waits for the writers
         // in flight, and a store that does not answer in time is 503.
         if self.store.barrier().is_err() {

@@ -8,8 +8,11 @@
 //! started again may say `stale` where one that looked again since still says `ok`; it never gives an answer beyond the lifetime without
 //! a mark. What is not held at all is `E_FOREIGN_UNAVAILABLE`.
 //!
-//! The store of A records at the system clock, as the mesh's program sets it (`src/bin/datumesh-mesh.rs`): without a recording clock
-//! `recorded` would be the `tx` of March, long past every lifetime.
+//! In the cases that count from the recording (11 to 13) the store of A records at the system clock, which is the mesh's own, as the
+//! mesh's program sets it (`src/bin/datumesh-mesh.rs`): without a recording clock `recorded` would be the `tx` of March, long past every
+//! lifetime. In the others it has none, as in `foreign_new_way.rs`. Why not in all: with a recording clock a version fetched during a
+//! question is recorded after that question's arrival, and is not seen by it but by the next. So the first question over a cell of B is
+//! asked until it has a value ([`held`]): what that first question itself gives is held in `foreign_first_question.rs`.
 //!
 //! Cases 7 and 10: the change is seen. 11: B is stopped and the lifetime over. 12: the running mesh and the one started again, side by
 //! side: not looked at again since the import (12), looked at again (12b), held and never served (12c). 13: within the lifetime. 14:
@@ -41,14 +44,18 @@ fn k() -> datumesh_core::Args {
 }
 
 /// A and B: A reads B through `peers`; the lifetime of current cells is `ttl` seconds (`ttl.current`, `ttl.binding`).
-async fn world(ttl: u64) -> (Node, Node) {
+/// `recording`: A's store records at the system clock.
+async fn world(ttl: u64, recording: bool) -> (Node, Node) {
     let b = Node::start(B, |_| {}).await;
     for f in ["c", "d"] {
         b.stored(&format!("{B}/{f}"), NUM);
     }
     let b_base = b.base.clone();
     let db = Arc::new(TestDb::migrated());
-    let options = PoolOptions::new().max_size(40).recording_clock(Arc::new(now));
+    let mut options = PoolOptions::new().max_size(40);
+    if recording {
+        options = options.recording_clock(Arc::new(now));
+    }
     let store = Arc::new(bl(|| PgStore::connect_with(&db.url(), options).unwrap()));
     let a = Node::start_on_store(
         Setup { db: Some(db), ..Setup::new(A) },
@@ -81,16 +88,30 @@ async fn world(ttl: u64) -> (Node, Node) {
     (a, b)
 }
 
-/// The world with c = 10, `a` = `way` (1: `top` reads b; 2: it reads c) and b = 10, and every figure asked once: 10 each.
-async fn held(ttl: u64, way: &str) -> (Node, Node) {
-    let (a, b) = world(ttl).await;
+/// The world with c = 10, `a` = `way` (1: `top` reads b; 2: it reads c) and b = 10.
+async fn filled(ttl: u64, way: &str, recording: bool) -> (Node, Node) {
+    let (a, b) = world(ttl, recording).await;
     put_a(&a, "a", way, TX1);
     put_a(&a, "b", "10", TX1);
     put_b(&b, "c", "10", TX1);
     put_b(&b, "d", "5", TX1);
+    (a, b)
+}
+
+/// The same, with every figure asked until it is 10, and so held. Without a recording clock that is the first question; with one the
+/// question that fetches c may not see it (`foreign_first_question.rs`).
+async fn held(ttl: u64, way: &str, recording: bool) -> (Node, Node) {
+    let (a, b) = filled(ttl, way, recording).await;
     for f in FIGURES {
-        let (v, r) = value(&a, f, "").await;
-        assert_eq!(v, "10", "{f}: {}", r.text());
+        let mut asked = 1;
+        loop {
+            let (v, r) = value(&a, f, "").await;
+            if v == "10" {
+                break;
+            }
+            assert!(recording && asked < 4, "{f}: question {asked}: {}", r.text());
+            asked += 1;
+        }
     }
     assert_eq!(value(&a, "own", "").await.0, "20");
     (a, b)
@@ -148,7 +169,7 @@ async fn after_the_lifetime() {
 /// 7. A RESTARTED mesh A (a new Mesh over the same store) asks each figure over c after c changed: the new value.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn case_7_a_restarted_mesh_sees_the_change() {
-    let (mut a, b) = held(1, "2").await;
+    let (mut a, b) = held(1, "2", false).await;
     put_b(&b, "c", "99", TX3);
     a.stop().await;
     let a2 = started_again(&a, &b, 1).await;
@@ -163,7 +184,7 @@ async fn case_7_a_restarted_mesh_sees_the_change() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn case_7b_each_figure_as_the_first_question_after_the_start() {
     for f in FIGURES {
-        let (mut a, b) = held(1, "2").await;
+        let (mut a, b) = held(1, "2", false).await;
         put_b(&b, "c", "99", TX3);
         a.stop().await;
         let a2 = started_again(&a, &b, 1).await;
@@ -177,7 +198,7 @@ async fn case_7b_each_figure_as_the_first_question_after_the_start() {
 /// the second: the new value.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn case_10_two_instances_of_a_on_one_database() {
-    let (a, b) = held(1, "1").await;
+    let (a, b) = held(1, "1", false).await;
     put_a(&a, "a", "2", TX2);
     assert_eq!(value(&a, "top", "").await.0, "10", "c is on the way now, and equal: the old receipt is kept");
     put_b(&b, "c", "99", TX3);
@@ -191,7 +212,7 @@ async fn case_10_two_instances_of_a_on_one_database() {
 /// cell too, and asked again it is the same.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn case_11_restarted_a_with_b_stopped_gives_no_old_answer_without_a_mark() {
-    let (mut a, mut b) = held(1, "2").await;
+    let (mut a, mut b) = held(1, "2", true).await;
     a.stop().await;
     b.stop().await;
     let a2 = started_again(&a, &b, 1).await;
@@ -213,7 +234,7 @@ async fn case_11_restarted_a_with_b_stopped_gives_no_old_answer_without_a_mark()
 /// not looked again since the import: the same answer, and the ages equal within 2 seconds, that of the one started again never lower.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn case_12_with_b_stopped_the_restarted_mesh_answers_as_the_running_one() {
-    let (a, mut b) = held(1, "2").await;
+    let (a, mut b) = held(1, "2", true).await;
     b.stop().await;
     let a2 = started_again(&a, &b, 1).await;
     after_the_lifetime().await;
@@ -235,7 +256,7 @@ async fn case_12_with_b_stopped_the_restarted_mesh_answers_as_the_running_one() 
 /// lifetime of that look: the running one says `ok`, the one started again `stale`, with the age since the recording.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn case_12b_a_look_that_found_nothing_new_is_known_to_the_running_mesh_alone() {
-    let (a, mut b) = held(4, "2").await;
+    let (a, mut b) = held(4, "2", true).await;
     let a2 = started_again(&a, &b, 4).await;
     tokio::time::sleep(Duration::from_millis(4300)).await;
     assert_eq!(said(&value(&a, "plain", "").await.1), OK, "the lifetime is over: B is asked again");
@@ -254,7 +275,7 @@ async fn case_12b_a_look_that_found_nothing_new_is_known_to_the_running_mesh_alo
 /// `E_FOREIGN_UNAVAILABLE`; the one started again cannot tell, and gives what it holds as `stale` with its age. Accepted.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn case_12c_a_cell_held_and_never_served_is_stale_after_a_start() {
-    let (a, mut b) = held(1, "2").await;
+    let (a, mut b) = held(1, "2", true).await;
     b.stop().await;
     let a2 = started_again(&a, &b, 1).await;
     after_the_lifetime().await;
@@ -275,7 +296,7 @@ fn age_of(r: &Resp) -> u64 {
 /// 13. Within the lifetime (an hour), counted from the recording, B stopped: `ok` in both, now and as of an instant after the import.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn case_13_within_the_lifetime_both_meshes_give_the_figure_as_it_is() {
-    let (a, mut b) = held(3600, "2").await;
+    let (a, mut b) = held(3600, "2", true).await;
     let imported = now();
     b.stop().await;
     let a2 = started_again(&a, &b, 3600).await;
@@ -296,7 +317,7 @@ async fn case_13_within_the_lifetime_both_meshes_give_the_figure_as_it_is() {
 /// 14. A figure over A's cells alone, held or new, is given after a start although B is down.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn case_14_a_figure_over_no_other_mesh_needs_none() {
-    let (mut a, mut b) = held(1, "1").await;
+    let (mut a, mut b) = held(1, "1", false).await;
     a.stop().await;
     b.stop().await;
     let a2 = started_again(&a, &b, 1).await;
@@ -313,7 +334,7 @@ async fn case_14_a_figure_over_no_other_mesh_needs_none() {
 /// 15. B was down at the start, and is back with another value: the new value, soon, whatever was answered in between.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn case_15_when_b_is_back_the_restarted_mesh_sees_the_change() {
-    let (mut a, mut b) = held(1, "2").await;
+    let (mut a, mut b) = held(1, "2", false).await;
     a.stop().await;
     b.stop().await;
     let a2 = started_again(&a, &b, 1).await;

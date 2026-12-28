@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased: the first question over another mesh's cell
+
+- **Fixed: a question that fetched another mesh's cell was answered without it** (since 0.5.5). It is answered as of its arrival, and
+  what it fetched was recorded after that. So the first question over a cell not held here was `not_covered`, and the first one after a
+  change there, the time to live over, gave the old value as `ok`, without a mark. Whom it touches: a mesh run by `datumesh-mesh`
+  (its store records at the clock) whose figures read other meshes' cells. Its own cells, and datumesh-local, were right. The way around in
+  those versions: ask twice, or once more for each cell not held yet.
+  Such a question is now asked again as a whole, as of the clock's now after the recording: one instant for every read, the receipt, the checks
+  and the caches. So at `/cell`, `/cells` (each request by itself), `/slice` (the whole page), `/explain`, `/whatif`, `/x/calc`, for a label at `/describe`, and in a
+  job. It ends also when the other mesh changes all the time. A question that names an `asof`, or fetches nothing, is answered as before.
+- **Fixed: `/x/calc` and `/whatif` did not look again at another mesh's cell held past its time to live** (`Ttls::current`), and gave the old
+  figure. They do now, as `/cell` does; when that mesh cannot be reached the answer is `E_FOREIGN_UNAVAILABLE`, for they have no last answer
+  to give as `stale`.
+- **Fixed: `/x/calc` over a list of another mesh's recorded cells took only the rows held here**, and gave their sum as the whole. The list
+  is refused with `E_INPUT_UNAVAILABLE`, as it is for a cell.
+
 ## Unreleased: a list with a member that has no value (SPEC 15.12, 15.13)
 
 - **Fixed: `/x/calc` and a function's test gave a member's own fault for the whole list**, `E_FORMULA_DIV_ZERO` for example, where the
