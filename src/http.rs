@@ -449,9 +449,15 @@ async fn batch(inner: Arc<Inner>, items: Vec<String>, principal: Option<Principa
             pool.run(move || {
                 let memo = Memo::shared(&i2, &seen);
                 for k in lo..hi {
-                    let reply = i2.answer_with(&items[k], p.as_ref(), &memo, &now, &mut |_| {}, false);
+                    let mut reply = i2.answer_with(&items[k], p.as_ref(), &memo, &now, &mut |_| {}, false);
                     let mut slot = shared[c].lock().unwrap_or_else(|p| p.into_inner());
                     if slot.late {
+                        drop(slot);
+                        // This request is a job by now: a `pending` here names that job itself (or another one of the
+                        // same request), and would be kept as its result.
+                        if reply.status == 202 {
+                            reply = i2.answer_job(&items[k], p.as_ref(), &memo, &now);
+                        }
                         let _ = tx.send((k, reply));
                     } else {
                         slot.answers.push((k, reply));

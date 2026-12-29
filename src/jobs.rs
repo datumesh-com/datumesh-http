@@ -140,8 +140,14 @@ impl Jobs {
         Some(id)
     }
 
-    /// Records a job's result.
+    /// Records a job's result. A `pending` is none: it would be handed out as the answer until the job is forgotten, so
+    /// an error that may pass is recorded in its place.
     pub(crate) fn complete(&self, id: &str, reply: Reply) {
+        let reply = if reply.status == 202 {
+            crate::envelope::error_reply(datumesh_core::ErrorCode::EvalUnavailable)
+        } else {
+            reply
+        };
         let now = Instant::now();
         let mut t = self.lock();
         if let Some(j) = t.jobs.get_mut(id) {

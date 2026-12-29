@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased: a `pending` that never ended
+
+- **Fixed: `POST /cells` with several slow figures kept `pending` as their answer** (0.6.1 to 0.7.2). When the batch came to a figure after
+  the time budget, it found that figure's own running job, answered from it, and kept that `pending` as the job's result, though nobody was working it
+  out. For a request that names an `asof` it was then given out until the job was forgotten, at least five minutes, and to `/cell` too. No figure was
+  wrong: there was none. The way around in those versions: ask each slow figure by itself.
+
 ## Unreleased: the first question over another mesh's cell
 
 - **Fixed: a question that fetched another mesh's cell was answered without it** (since 0.5.5). It is answered as of its arrival, and

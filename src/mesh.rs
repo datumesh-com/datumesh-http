@@ -1388,6 +1388,19 @@ impl Inner {
         self.whole(now, current, |now, again| self.answer_once(rest, principal, bindings, now, on_target, link, again))
     }
 
+    /// As [`Inner::answer_with`] for a batch's request that has become a job: worked out, never answered from a running
+    /// job, which may be this very one.
+    pub(crate) fn answer_job(
+        &self,
+        rest: &str,
+        principal: Option<&Principal>,
+        bindings: &dyn Bindings,
+        now: &str,
+    ) -> Reply {
+        let current = call::is_current(rest.split_once('?').map(|(_, q)| q));
+        self.whole(now, current, |now, _| self.answer_once(rest, principal, bindings, now, &mut |_| {}, false, true))
+    }
+
     /// [`Foreign::whole`]: a question that could not be ended is an error that may pass, with what it fetched kept.
     pub(crate) fn whole<T: From<Reply>>(&self, now: &str, current: bool, ask: impl FnMut(&str, bool) -> T) -> T {
         let answer = self.foreign.whole(now, current, ask);
