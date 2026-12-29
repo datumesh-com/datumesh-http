@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased: what-ifs read the lists once
+
+Requires the unreleased datumesh-engine with `whatif_current`.
+
+- **A `POST /whatif` that names no instant keeps the lists of recorded rows it reads in memory**, as recorded and without its changes, for the next
+  question or what-if, as `/cell` does. One with an `asof` keeps none. Like `/cell`, it now waits for a write in flight.
+- **Change of behaviour: a list in a what-if is in the order of its keys**, as in any other question; it was in the order of the cell ids. A Python or
+  native function whose value depends on the order can give another figure in a what-if than before. Formulas are as they were.
+
 ## Unreleased: a `pending` that never ended
 
 - **Fixed: `POST /cells` with several slow figures kept `pending` as their answer** (0.6.1 to 0.7.2). When the batch came to a figure after

@@ -308,8 +308,13 @@ impl Inner {
             return r;
         }
         // An asof of the cell's own reference stands before the body's now.
+        let named = !current || target.reference.asof.is_some();
         let at = target.reference.asof.as_deref().filter(|_| current).unwrap_or(&at);
-        let answer = self.engine.whatif(&target.reference, Some(at), &ov, solve.as_ref());
+        // As of now, pinned at the arrival, the engine may keep the lists it reads; as of a named instant it keeps none.
+        let answer = match named {
+            true => self.engine.whatif(&target.reference, Some(at), &ov, solve.as_ref()),
+            false => self.engine.whatif_current(&target.reference, at, &ov, solve.as_ref()),
+        };
         self.foreign.look_ahead(|ahead| {
             drop(self.engine.whatif(&target.reference, Some(ahead), &ov, solve.as_ref()));
         });
@@ -408,7 +413,10 @@ impl Inner {
                 Err(r) => Some(r),
             });
         }
-        let answers = self.engine.whatif_many(&asked, Some(at), ov);
+        let answers = match current {
+            true => self.engine.whatif_many_current(&asked, at, ov),
+            false => self.engine.whatif_many(&asked, Some(at), ov),
+        };
         self.foreign.look_ahead(|ahead| drop(self.engine.whatif_many(&asked, Some(ahead), ov)));
         let answers = match answers {
             Ok(a) => a,
