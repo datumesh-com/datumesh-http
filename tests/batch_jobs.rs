@@ -110,12 +110,17 @@ async fn three_figures(asof: Option<&str>) {
     let tags = ["one", "two", "three"];
     let items = tags.map(|t| item(t, asof));
     let jobs = jobs_of(&batch(&a, &items).await);
-    for ((tag, item), job) in tags.iter().zip(&items).zip(&jobs) {
+    // All jobs first: the engine works out one figure at a time, so a single question waits while another job is running.
+    let mut ended = Vec::new();
+    for (tag, job) in tags.iter().zip(&jobs) {
         let done = finish(&a, job).await;
         assert_figure(&a, &done, tag, asof, Some(job));
+        ended.push(done);
+    }
+    for ((tag, item), done) in tags.iter().zip(&items).zip(&ended) {
         let single = a.get(&format!("/cell/{item}")).await;
         assert_figure(&a, &single, tag, asof, None);
-        assert_eq!(js(&done)["receipt"], js(&single)["receipt"], "{tag}: the job and GET /cell");
+        assert_eq!(js(done)["receipt"], js(&single)["receipt"], "{tag}: the job and GET /cell");
     }
     assert_all_there(&a, &items, &tags).await;
 }
