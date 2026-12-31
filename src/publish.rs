@@ -840,9 +840,9 @@ fn is_cell_line(v: &Value) -> bool {
         && v.get("cell").is_some()
 }
 
-/// The licence word of rows that are given to nobody (provisional): signed only for an unrooted host, that is in one's own home.
+/// The licence word of rows that are given to nobody: signed only for an unrooted host, that is in one's own home.
 /// A mesh with a name of its own refuses them, so it never holds one.
-pub const PRIVATE_LICENCE: &str = "LicenseRef-private";
+pub const PRIVATE_LICENCE: &str = "private";
 
 /// The code with which a row under [`PRIVATE_LICENCE`] is refused, datumesh-local's of the same name.
 pub const LICENCE_NOT_PUBLISHABLE: &str = "E_LICENCE_NOT_PUBLISHABLE";

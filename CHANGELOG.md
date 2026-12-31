@@ -2,7 +2,7 @@
 
 ## Unreleased: private rows stay at home
 
-- **A row under the licence word `LicenseRef-private` is refused with `E_LICENCE_NOT_PUBLISHABLE` when the host that would sign it is rooted**, and
+- **A row under the licence word `private` is refused with `E_LICENCE_NOT_PUBLISHABLE` when the host that would sign it is rooted**, and
   nothing of its file is written; so is a withdrawal. A host under `.invalid`, one's own home, signs it. Every other licence is as before.
 
 ## Unreleased: what-ifs read the lists once

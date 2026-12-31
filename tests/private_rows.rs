@@ -1,4 +1,4 @@
-//! Rows of one's own under `LicenseRef-private` (BRIEF-private-licence.md, planner's note 31-02): the mesh's publish
+//! Rows of one's own under the licence word `private` (BRIEF-private-licence.md, note 31-02): the mesh's publish
 //! refuses a cell line, a row or a withdrawal, under that word when the signing host is rooted, that is, not under
 //! `.invalid`, so that a web mesh never holds such a row and has nothing to serve. The refusal names the line, the code
 //! `E_LICENCE_NOT_PUBLISHABLE` and the word, and nothing of the file is written. A host under `.invalid` signs it as
@@ -15,7 +15,7 @@ use datumesh_http::publish::{publish_stored_with, PublishError, Published};
 use serde_json::json;
 
 const CODE: &str = "E_LICENCE_NOT_PUBLISHABLE";
-const PRIVATE: &str = "LicenseRef-private";
+const PRIVATE: &str = "private";
 const OPEN: &str = "CC0-1.0";
 /// A restricted licence that is not the one word: the mesh does not look at it, as released.
 const OTHER: &str = "https://example.org/terms";
@@ -68,7 +68,7 @@ fn run_local(lite: &Lite, path: &Path, now: &'static str) -> Result<Published, P
 fn says_private(e: &PublishError, line: usize) {
     assert_eq!(e.line, line, "{e}");
     assert!(e.detail.contains(CODE), "the code: {e}");
-    assert!(e.detail.contains(PRIVATE), "the word: {e}");
+    assert!(e.detail.contains(&format!("{CODE} {PRIVATE}")), "the word, as the licence: {e}");
     assert!(e.to_string().contains(&format!("line {line}")), "the line: {e}");
 }
 
