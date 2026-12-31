@@ -840,6 +840,13 @@ fn is_cell_line(v: &Value) -> bool {
         && v.get("cell").is_some()
 }
 
+/// The licence word of rows that are given to nobody (provisional): signed only for an unrooted host, that is in one's own home.
+/// A mesh with a name of its own refuses them, so it never holds one.
+pub const PRIVATE_LICENCE: &str = "LicenseRef-private";
+
+/// The code with which a row under [`PRIVATE_LICENCE`] is refused, datumesh-local's of the same name.
+pub const LICENCE_NOT_PUBLISHABLE: &str = "E_LICENCE_NOT_PUBLISHABLE";
+
 /// A cell line prepared for signing: everything its receipt takes, checked up to there.
 struct Pending {
     line: usize,
@@ -1672,6 +1679,12 @@ impl<S: Store + ?Sized> Planner<'_, S> {
         let field = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
         let required = |k: &str| field(k).ok_or_else(|| err(format!("no {k}")));
         let (licence, summary) = (required("licence")?, required("summary")?);
+        if licence == PRIVATE_LICENCE && !crate::config::is_unrooted(self.ctx.host) {
+            return Err(err(format!(
+                "{LICENCE_NOT_PUBLISHABLE} {licence}: a private row is recorded in its owner's own home only, never under {}",
+                self.ctx.host
+            )));
+        }
         // tx and asof default to the run's clock now, each on its own (H4).
         let asof = field("asof").unwrap_or_else(|| self.ctx.now.to_string());
         let has_tx = field("tx").is_some();
